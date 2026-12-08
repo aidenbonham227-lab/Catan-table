@@ -1,0 +1,678 @@
+import { createGame, reduceGame, currentPlayer, legalRoads, legalVertices, canPay, COSTS, RESOURCES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js";
+import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, newEditorBoard } from "./engine/board.js";
+import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js";
+import { chooseBotAction } from "./engine/bots.js";
+import { runBotSimulation } from "./engine/simulation.js";
+import { PeerRoom, makeInviteUrl } from "./engine/network.js";
+
+const app = document.querySelector("#app");
+const statusEl = document.querySelector("#table-status");
+const TOASTS = document.querySelector("#toast-region");
+const SAVE_KEY = "catan-table-save-v1";
+const MAPS_KEY = "catan-table-maps-v1";
+const NAME_KEY = "catan-table-name-v1";
+const BEGINNER_TILES = [
+  ["forest", 11], ["pasture", 12], ["fields", 9], ["hills", 4], ["forest", 6], ["mountains", 5],
+  ["pasture", 10], ["hills", 8], ["fields", 3], ["desert", null], ["forest", 11], ["mountains", 4], ["fields", 8],
+  ["pasture", 10], ["hills", 5], ["forest", 9], ["mountains", 3], ["pasture", 6], ["fields", 2],
+];
+
+let playerName = new URLSearchParams(location.search).get("name") || localStorage.getItem(NAME_KEY) || "You";
+let screen = "home";
+let gameState = null;
+let localPlayerId = 0;
+let spectatorMode = false;
+let peerRoom = null;
+let isOnlineHost = false;
+let lobbySeats = 4;
+let lobbyGuests = new Map();
+let selectedExtensions = new Set(["core"]);
+let selectedMode = "random";
+let lobbySettings = { target: 10, friendlyRobber: false, balancedDice: false, noEarlySevens: false, discardLimit: 7, tradeRatio: 4, turnTimer: 0, botDifficulty: "normal", setupVariant: "standard" };
+let buildMode = null;
+let modal = null;
+let searchRules = "";
+let editorMap = newEditorBoard();
+let editorSelection = 0;
+let maps = readJson(MAPS_KEY, []);
+let soundOn = localStorage.getItem("catan-sound") !== "false";
+let colorblind = localStorage.getItem("catan-colorblind") === "true";
+let botTimer = null;
+let turnTimeout = null;
+let revealedBefore = new Set();
+let lastFogViewer = null;
+let turnTimerKey = "";
+let chatTeamOnly = false;
+let fogViewEnabled = false;
+let queryMap = getMapFromUrl();
+
+function readJson(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } }
+function escapeHtml(value) { return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char])); }
+function setStatus(text) { statusEl.textContent = text; }
+function toast(text, tone = "") {
+  const el = document.createElement("div"); el.className = `toast ${tone}`; el.textContent = text; TOASTS.append(el); setTimeout(() => el.remove(), 3500);
+}
+function setName(value) { playerName = value.trim().slice(0, 24) || "You"; localStorage.setItem(NAME_KEY, playerName); const avatar = document.querySelector("#profile-button"); if (avatar) avatar.textContent = playerName.slice(0,1).toUpperCase(); }
+function cssColor(playerId) { return gameState?.players?.[playerId]?.color || "#c9a25e"; }
+function myPlayer() { return gameState?.players?.find((player) => player.id === localPlayerId); }
+function myTurn() { return !!gameState && gameState.currentPlayer === localPlayerId; }
+function isHost() { return !peerRoom || peerRoom.isHost; }
+function currentExtensions() { return [...selectedExtensions].filter((id) => id !== "core").concat("core"); }
+function moduleCard(group) {
+  const item = getRuleModules().find((mod) => mod.id === group.id);
+  const active = selectedExtensions.has(group.id);
+  const status = item.implementation === "scaffold" ? "Rules module scaffold" : "Playable module";
+  return `<button class="module-card ${active ? "selected" : ""}" data-extension="${group.id}" aria-pressed="${active}">
+    <span class="module-tag">${group.tag}</span><span class="module-check">${active ? "✓" : "+"}</span>
+    <strong>${escapeHtml(group.title)}</strong><span>${escapeHtml(item.description)}</span>
+    <small class="module-status ${item.implementation === "scaffold" ? "muted" : ""}">${status}</small>
+  </button>`;
+}
+
+function boardGeometry(board, { preview = false, isEditor = false } = {}) {
+  const tileFill = { forest: "#56856f", hills: "#c87b60", pasture: "#89a879", fields: "#d5bb68", mountains: "#85929b", desert: "#d9b787" };
+  const corners = (tile) => Array.from({ length: 6 }, (_, i) => `${(tile.x + 34 * Math.cos(Math.PI / 3 * i)).toFixed(2)},${(tile.y + 34 * Math.sin(Math.PI / 3 * i)).toFixed(2)}`).join(" ");
+  const selectedVertexIds = !preview && gameState && !isEditor && !colorblind ? new Set(gameState.phase === "setup_settlement" && gameState.currentPlayer === localPlayerId ? legalVertices(gameState, localPlayerId, true) : ["main", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "settlement" ? legalVertices(gameState, localPlayerId) : []) : new Set();
+  const selectedEdgeIds = !preview && gameState && !isEditor && gameState.phase === "setup_road" && gameState.currentPlayer === localPlayerId ? new Set(legalRoads(gameState, localPlayerId, gameState.lastSetupVertex)) : (!preview && gameState && !isEditor && ["main", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "road" ? new Set(legalRoads(gameState, localPlayerId)) : new Set());
+  const fogEnabled = !preview && !isEditor && fogViewEnabled && gameState?.extensions?.includes("fog");
+  const revealed = new Set();
+  if (fogEnabled) {
+    for (const structure of myPlayer()?.structures ?? []) for (const tileId of board.vertices[structure.vertex]?.tiles ?? []) revealed.add(tileId);
+    for (const tile of board.tiles) if (tile.terrain === "desert") revealed.add(tile.id);
+  }
+  if (lastFogViewer !== localPlayerId) { revealedBefore = new Set(); lastFogViewer = localPlayerId; }
+  const hexes = board.tiles.map((tile) => {
+    const hidden = fogEnabled && !revealed.has(tile.id);
+    const fresh = fogEnabled && revealed.has(tile.id) && !revealedBefore.has(tile.id);
+    const number = tile.number ? `<circle class="number-token ${[6, 8].includes(tile.number) ? "hot" : ""}" cx="${tile.x}" cy="${tile.y}" r="11"/><text class="number-text ${[6, 8].includes(tile.number) ? "hot-text" : ""}" x="${tile.x}" y="${tile.y + 4}">${tile.number}</text><text class="pip-text" x="${tile.x}" y="${tile.y + 14}">${"•".repeat(6 - Math.abs(7 - tile.number))}</text>` : "";
+    const terrain = hidden ? "?" : (isEditor ? (TERRAIN_LABELS[tile.terrain]?.slice(0, 2).toUpperCase() ?? "??") : "");
+    const tileFillColor = hidden ? "#7d929b" : (tileFill[tile.terrain] ?? "#9a826d");
+    const onClick = preview ? "" : `data-tile="${tile.id}"`;
+    return `<g class="hex-group ${hidden ? "fogged" : ""} ${fresh ? "fresh-reveal" : ""} ${isEditor && tile.id === editorSelection ? "editor-selected" : ""}" ${onClick}>
+      <polygon class="hex-tile ${isEditor ? "editor-tile" : ""}" points="${corners(tile)}" fill="${tileFillColor}"/>
+      ${hidden ? `<text class="fog-question" x="${tile.x}" y="${tile.y + 7}">?</text>` : `${terrain ? `<text class="editor-terrain" x="${tile.x}" y="${tile.y + 4}">${terrain}</text>` : number}`}
+      ${!hidden && tile.id === board.robber ? `<g class="robber" transform="translate(${tile.x},${tile.y - 17})"><circle r="7"/><path d="M-6 11q6-7 12 0v4h-12z"/></g>` : ""}
+      ${!preview && !isEditor && gameState?.phase === "move_robber" && gameState.robberOwner === localPlayerId && !hidden ? `<circle class="tile-target" cx="${tile.x}" cy="${tile.y}" r="27"/>` : ""}
+      ${hidden ? "" : ""}</g>`;
+  }).join("");
+  if (fogEnabled) revealedBefore = new Set([...revealedBefore, ...revealed]);
+  const roadLines = board.edges.map((edge) => {
+    const a = board.vertices[edge.a]; const b = board.vertices[edge.b];
+    const owner = !preview && !isEditor ? gameState?.players?.find((player) => player.roads.includes(edge.id)) : null;
+    const chosen = selectedEdgeIds.has(edge.id);
+    return `<line class="board-edge ${chosen ? "edge-selectable" : ""} ${owner ? "built-road" : ""}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${owner?.color ?? "#fbf5e9"}" stroke-width="${owner ? 5 : chosen ? 4 : 1.1}" ${owner ? "" : `data-edge="${edge.id}"`}/>`;
+  }).join("");
+  const buildings = gameState && !preview && !isEditor ? gameState.players.flatMap((player) => player.structures.map((building) => {
+    const vertex = board.vertices[building.vertex]; const x = vertex.x; const y = vertex.y;
+    if (building.kind === "city") return `<g class="piece city-piece" transform="translate(${x},${y})"><path d="M-7 3v-8h4v3h4v-3h4v8l3 4h-18z" fill="${player.color}"/><path d="M-8 8h16" stroke="#fff9ed" stroke-width="1.6"/></g>`;
+    return `<g class="piece settlement-piece" transform="translate(${x},${y})"><path d="M-8 0 0-7 8 0v8h-16z" fill="${player.color}"/><path d="M-4 4h3v4h-3z" fill="#fff9ed"/></g>`;
+  })).join("") : "";
+  const markers = board.vertices.map((vertex) => {
+    if (gameState?.players?.some((player) => player.structures.some((building) => building.vertex === vertex.id))) return "";
+    const selectable = selectedVertexIds.has(vertex.id);
+    const citySpot = !preview && !isEditor && myTurn() && buildMode === "city" && gameState?.players?.some((player) => player.id === localPlayerId && player.structures.some((building) => building.vertex === vertex.id && building.kind === "settlement"));
+    return selectable || citySpot ? `<circle class="vertex-target ${citySpot ? "city-target" : ""}" cx="${vertex.x}" cy="${vertex.y}" r="5" data-vertex="${vertex.id}"/>` : "";
+  }).join("");
+  const portLabels = (board.ports ?? []).map((port) => {
+    const edge = board.edges[port.edge]; if (!edge) return "";
+    const a = board.vertices[edge.a]; const b = board.vertices[edge.b]; const x = (a.x + b.x) / 2; const y = (a.y + b.y) / 2;
+    const label = port.resource ? `${port.ratio}:1 ${RESOURCE_GLYPHS[port.resource]}` : `${port.ratio}:1`;
+    return `<g class="port-label" transform="translate(${x},${y})"><rect x="-13" y="-6" width="26" height="12" rx="6"/><text y="3">${label}</text></g>`;
+  }).join("");
+  const bounds = { x: Math.min(...board.vertices.map((vertex) => vertex.x)) - 13, y: Math.min(...board.vertices.map((vertex) => vertex.y)) - 13 };
+  bounds.width = Math.max(...board.vertices.map((vertex) => vertex.x)) - bounds.x + 13;
+  bounds.height = Math.max(...board.vertices.map((vertex) => vertex.y)) - bounds.y + 13;
+  return `<svg class="board-svg ${isEditor ? "editor-svg" : ""}" viewBox="${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}" role="img" aria-label="Hex island board" preserveAspectRatio="xMidYMid meet">
+    <defs><pattern id="water" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M0 7q3-3 6 0t6 0" fill="none" stroke="#75aaa9" stroke-opacity=".17" stroke-width=".8"/></pattern></defs>
+    <rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="#163a46" rx="16"/><rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="url(#water)" rx="16"/>
+    ${hexes}${roadLines}${portLabels}${buildings}${markers}
+  </svg>`;
+}
+
+function renderHome() {
+  setStatus("A little island, a lot of possibility");
+  const modules = EXTENSION_GROUPS.map(moduleCard).join("");
+  const saved = localStorage.getItem(SAVE_KEY);
+  app.innerHTML = `<section class="landing">
+    <div class="landing-copy">
+      <div class="eyebrow"><span class="eyebrow-line"></span> YOUR TABLE IS READY</div>
+      <h1>Trade well.<br/><em>Build boldly.</em></h1>
+      <p class="lead">A shared island for your favorite people. Start a private room, invite your crew, and see what the dice have in mind.</p>
+      <div class="home-cta"><button class="button primary big" data-action="practice">Play a practice game <span>↗</span></button><button class="button quiet big" data-action="new-room">Host a room</button></div>
+      <form class="join-strip" id="join-form"><label for="room-code">GOT A ROOM CODE?</label><div><input id="room-code" name="room" placeholder="ISLE-ABCDE" value="${escapeHtml(new URLSearchParams(location.search).get("room") ?? "")}"/><button class="button dark" type="submit">Join table <span>→</span></button></div><label class="spectator-check"><input name="spectator" type="checkbox"/> Watch without a seat</label></form>
+      ${saved ? `<button class="resume-link" data-action="resume-save">↻ &nbsp;Resume your last saved game</button>` : ""}
+      <div class="home-footnotes"><span>01–08 PLAYERS</span><span>PRIVATE ROOMS</span><span>YOUR MAPS, YOUR RULES</span></div>
+    </div>
+    <div class="hero-art"><div class="art-label"><span>THE ARCHIPELAGO</span><span>37° 04′ N</span></div><div class="hero-board">${boardGeometry(createBoard(), { preview: true })}</div><div class="art-note note-top">A good spot<br/><strong>to begin.</strong></div><div class="art-note note-bottom"><span class="mini-dot"></span> THE TIDE IS IN</div><div class="art-orbit orbit-one"></div><div class="art-orbit orbit-two"></div></div>
+  </section>
+  <section class="home-secondary">
+    <div class="section-intro"><div><div class="eyebrow">PICK YOUR ISLAND</div><h2>One table, many ways to play.</h2></div><div><button class="text-button" data-action="open-tutorial">Take the short tutorial ↗</button><button class="text-button" data-action="open-rules">Browse the rulebook ↗</button></div></div>
+    <div class="module-grid">${modules}</div>
+    <div class="bottom-tools"><div class="tool-copy"><span class="tool-icon">⌘</span><div><strong>Make the map yours</strong><span>Shape a board, check its balance, then share it with one link.</span></div></div><div class="tool-actions"><button class="button secondary" data-action="open-map">Open map editor</button><button class="button quiet" data-action="open-bots">Bot lab</button><button class="button quiet" data-action="open-rules">How to play</button></div></div>
+    <div class="module-note">Core game rules are playable now. Expansion scenario cards marked “scaffold” show where their rules plug in; those scenarios still need implementation.</div>
+  </section>`;
+  if (colorblind) document.body.classList.add("colorblind");
+}
+
+function getLobbyPlayerList() {
+  const list = [{ playerId: 0, name: playerName, host: true }];
+  for (const [playerId, guest] of [...lobbyGuests.entries()].sort((a, b) => a[0] - b[0])) list.push({ playerId, name: guest.name, host: false });
+  return list;
+}
+
+function beginnerMap() {
+  const base = newEditorBoard();
+  return { ...base, name: "Beginner island", tiles: base.tiles.map((tile, index) => ({ ...tile, terrain: BEGINNER_TILES[index]?.[0] ?? tile.terrain, number: BEGINNER_TILES[index]?.[1] ?? tile.number })), ports: editorMap.ports };
+}
+
+function renderLobby() {
+  setStatus(isOnlineHost ? `ROOM ${peerRoom?.roomCode ?? ""}` : spectatorMode ? "Watching this table" : "Waiting for the host to start the table");
+  const players = getLobbyPlayerList();
+  const freeSeats = Math.max(0, lobbySeats - players.length);
+  const seatTiles = Array.from({ length: lobbySeats }, (_, index) => {
+    const player = players[index];
+    return `<div class="seat-tile ${player ? "occupied" : "empty"}"><span class="seat-color" style="--seat-color:${player ? `var(--player-${index})` : "#62737b"}">${player ? escapeHtml((player.name[0] ?? "?").toUpperCase()) : "+"}</span><div><strong>${player ? escapeHtml(player.name) : "Open seat"}</strong><small>${player?.host ? "HOST · YOU" : player ? "CONNECTED" : index === 0 ? "TABLE HOST" : "BOT FILL OR INVITE"}</small></div><span class="seat-no">0${index + 1}</span></div>`;
+  }).join("");
+  const modules = EXTENSION_GROUPS.map(moduleCard).join("");
+  const isTeam = selectedExtensions.has("teams");
+  app.innerHTML = `<section class="lobby-page">
+    <div class="page-heading"><div><div class="eyebrow">SET THE TABLE</div><h1>${isOnlineHost ? "Invite your people." : spectatorMode ? "You’re watching." : "You’re on the list."}</h1><p>${isOnlineHost ? "Your room stays private. Share the code and choose a set of rules." : spectatorMode ? "You’ll see the public table once the host starts." : "The host is getting the island ready. You can copy the room code and bring someone along."}</p></div>
+      ${peerRoom ? `<div class="room-share"><span>ROOM CODE</span><button class="room-code" data-action="copy-code" title="Copy invite link">${escapeHtml(peerRoom.roomCode)} <span>▢</span></button><small>Tap to copy invite link</small></div>` : ""}</div>
+    <div class="lobby-columns"><section class="lobby-panel players-panel"><div class="panel-heading"><div><span class="panel-kicker">01 / SEATS</span><h2>The crew</h2></div><label class="select-wrap"><span>SEATS</span><select id="seat-count" ${!isOnlineHost ? "disabled" : ""}>${[2,3,4,5,6,7,8].map((n) => `<option value="${n}" ${n === lobbySeats ? "selected" : ""}>${n} players</option>`).join("")}</select></label></div><div class="seat-list">${seatTiles}</div><div class="bot-fill"><span class="bot-icon">✦</span><span><strong>${freeSeats ? `${freeSeats} seat${freeSeats > 1 ? "s" : ""} open` : "Table is full"}</strong><small>${isOnlineHost ? "Open seats can fill with bots when the host starts." : "The host will fill any remaining seats."}</small></span><span class="bot-badge">BOT READY</span></div></section>
+      <section class="lobby-panel settings-panel"><div class="panel-heading"><div><span class="panel-kicker">02 / HOUSE RULES</span><h2>Set the tone</h2></div></div><div class="setting-grid">
+        <label class="setting"><span>Board layout</span><select data-layout>${[["random","Random island"],["beginner","Beginner layout"],["custom","Your custom map"],...maps.map((map,index)=>[`saved:${index}`,`Saved · ${map.name ?? `Map ${index+1}`}`])].map(([id,label])=>`<option value="${id}" ${selectedMode===id?"selected":""}>${escapeHtml(label)}</option>`).join("")}</select></label>
+        <label class="setting"><span>Victory points</span><select data-setting="target">${[8,9,10,11,12,13,14,15].map((n) => `<option ${n === lobbySettings.target ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+        <label class="setting"><span>Trade with bank</span><select data-setting="tradeRatio">${[4,3].map((n) => `<option value="${n}" ${n === lobbySettings.tradeRatio ? "selected" : ""}>${n}:1 base</option>`).join("")}</select></label>
+        <label class="setting"><span>Discard trigger</span><select data-setting="discardLimit">${[6,7,8,9,10].map((n) => `<option ${n === lobbySettings.discardLimit ? "selected" : ""}>${n} cards</option>`).join("")}</select></label>
+        <label class="setting"><span>Turn timer</span><select data-setting="turnTimer">${[[0,"Off"],[60,"1 minute"],[90,"90 seconds"],[120,"2 minutes"]].map(([n,label]) => `<option value="${n}" ${n === lobbySettings.turnTimer ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+        <label class="setting"><span>Bot difficulty</span><select data-setting="botDifficulty">${[["easy","Easy"],["normal","Normal"],["hard","Hard"]].map(([id,label])=>`<option value="${id}" ${lobbySettings.botDifficulty===id?"selected":""}>${label}</option>`).join("")}</select></label>
+        <label class="setting"><span>Setup</span><select data-setting="setupVariant">${[["standard","Standard placement"],["quick","Quick auto-setup"]].map(([id,label])=>`<option value="${id}" ${lobbySettings.setupVariant===id?"selected":""}>${label}</option>`).join("")}</select></label>
+      </div><div class="toggle-list">
+        ${[["friendlyRobber","Friendly robber","Robber can’t steal from a player with no cards."],["balancedDice","Balanced dice deck","Use a 36-roll deck with an even probability spread."],["noEarlySevens","No early 7s","Keep the robber away for the first two rounds."]].map(([key,title,desc]) => `<label class="toggle-row"><span><strong>${title}</strong><small>${desc}</small></span><input type="checkbox" data-setting="${key}" ${lobbySettings[key] ? "checked" : ""}/><i></i></label>`).join("")}
+      </div></section></div>
+    <section class="lobby-panel modes-panel"><div class="panel-heading"><div><span class="panel-kicker">03 / RULE MODULES</span><h2>Choose your island</h2></div><span class="selection-note">Modules can be combined</span></div><div class="module-grid compact-grid">${modules}</div></section>
+    <div class="lobby-footer"><button class="button quiet" data-action="leave-lobby">← Back</button><div class="lobby-bottom-note">${isOnlineHost ? `${freeSeats} open seats will be filled by bots.` : "You can come back when the game ends."}</div>${isOnlineHost ? `<button class="button primary big" data-action="start-game">Start the table <span>→</span></button>` : `<span class="waiting-pill"><span class="live-dot"></span> Waiting for the host</span>`}</div>
+  </section>`;
+  if (colorblind) document.body.classList.add("colorblind");
+}
+
+function resourceChip(resource, count, muted = false) {
+  return `<div class="resource-chip ${resource} ${muted ? "dim" : ""}"><span>${RESOURCE_GLYPHS[resource]}</span><small>${count}</small></div>`;
+}
+
+function renderPlayers(state) {
+  return state.players.map((player) => {
+    const active = state.currentPlayer === player.id && !state.gameOver;
+    const cardCount = Object.values(player.resources).reduce((sum, amount) => sum + amount, 0);
+    const pointsLabel = state.teams ? `TEAM ${player.team + 1}` : `${visibleScore(player, state)} VP`;
+    return `<div class="player-card ${active ? "active" : ""} ${player.id === localPlayerId ? "self" : ""}" style="--player-color:${player.color}"><span class="player-avatar">${escapeHtml(player.name.slice(0, 1).toUpperCase())}</span><span class="player-info"><strong>${escapeHtml(player.name)}${player.id === localPlayerId ? " <small>(you)</small>" : ""}</strong><small>${player.bot ? `BOT · ${player.difficulty}` : player.id === 0 ? "HOST" : "PLAYER"} · ${pointsLabel}</small></span><span class="player-mini-stats"><span title="${player.id === localPlayerId ? `${cardCount} resource cards` : "Opponent's cards are hidden"}">▧ ${player.id === localPlayerId ? cardCount : "••"}</span><span title="${player.structures.length} settlements or cities">⌂ ${player.structures.length}</span></span>${active ? `<span class="turn-tag">TURN</span>` : ""}</div>`;
+  }).join("");
+}
+
+function visibleScore(player, state) {
+  if (state.gameOver || player.id === localPlayerId) return player.points;
+  const publicPoints = (entry) => entry.structures.reduce((sum, building) => sum + (building.kind === "city" ? 2 : 1), 0) + (state.awardHolders.road === entry.id ? 2 : 0) + (state.awardHolders.army === entry.id ? 2 : 0);
+  return state.teams ? state.players.filter((entry) => entry.team === player.team).reduce((sum, entry) => sum + publicPoints(entry), 0) : publicPoints(player);
+}
+
+function countPips(value) { return "●".repeat(Math.max(0, Math.min(5, value))); }
+
+function renderResources(player) {
+  return `<div class="resource-hand">${RESOURCES.map((resource) => `<div class="resource-card ${resource}"><span class="resource-card-icon">${RESOURCE_GLYPHS[resource]}</span><span class="resource-card-name">${RESOURCE_LABELS[resource]}</span><strong>${player.resources[resource]}</strong></div>`).join("")}</div>`;
+}
+
+function actionButton(action, icon, title, detail, enabled, className = "") {
+  return `<button class="action-tile ${className} ${enabled ? "available" : "unavailable"}" data-action="${action}" ${enabled ? "" : "disabled"}><span class="action-icon">${icon}</span><span class="action-copy"><strong>${title}</strong><small>${detail}</small></span><span class="action-cost">${enabled ? "↗" : "·"}</span></button>`;
+}
+
+function renderGame() {
+  if (!gameState) return renderHome();
+  if (gameState.phase === "discard" && gameState.pendingDiscards.some((entry) => entry.playerId === localPlayerId)) modal = { type: "discard" };
+  else if (modal?.type === "discard") modal = null;
+  if (!modal && gameState.offers.some((offer) => offer.to === localPlayerId)) modal = { type: "trade" };
+  setStatus(gameState.gameOver ? "THE TABLE HAS A WINNER" : `ROUND ${gameState.round + 1} · ${gameState.phase.replaceAll("_", " ").toUpperCase()}`);
+  const player = myPlayer();
+  const active = myTurn() && !gameState.gameOver;
+  const betweenBuild = gameState.phase === "between_build";
+  const setup = gameState.phase.startsWith("setup_");
+  const isRollPhase = gameState.phase === "main" && gameState.dice === null;
+  const hasRolled = gameState.dice !== null;
+  const canRoad = player && (gameState.freeRoads > 0 || canPay(player, "road")) && legalRoads(gameState, localPlayerId).length > 0;
+  const canSettlement = player && canPay(player, "settlement") && legalVertices(gameState, localPlayerId).length > 0;
+  const ownSettlement = player?.structures.some((building) => building.kind === "settlement");
+  const canCity = player && ownSettlement && player.pieces.cities < 4 && canPay(player, "city");
+  const canDevelopment = player && canPay(player, "development") && gameState.devDeck.length > 0;
+  const incoming = gameState.offers.filter((offer) => offer.to === localPlayerId);
+  const played = player?.development.filter((card) => card.type !== "victory_point" && card.boughtTurn < gameState.turn) ?? [];
+  const chatMessages = chatTeamOnly && gameState.teams && !spectatorMode ? gameState.messages.filter((message) => message.team === player?.team) : gameState.messages.filter((message) => message.team === null);
+  const nextPhase = setup ? (gameState.phase === "setup_settlement" ? "Choose a settlement spot" : "Choose a road beside your settlement") : betweenBuild ? (gameState.betweenBuildMode === "single" ? "Build one item between turns, or pass" : "Special build phase — build or pass") : gameState.phase === "discard" ? "Discard cards, then move the robber" : gameState.phase === "move_robber" ? "Move the robber to a different hex" : gameState.gameOver ? "The game is complete" : active ? (isRollPhase ? "Your turn — roll the dice" : "Your turn — build, trade, or pass") : `${gameState.players.find((entry)=>entry.id===gameState.currentPlayer)?.name ?? "A player"} is up`;
+  const visibleAlerts = gameState.phase === "discard" ? gameState.pendingDiscards.map((entry) => `<span>${escapeHtml(gameState.players[entry.playerId].name)} discards ${entry.count}</span>`).join("") : "";
+  app.innerHTML = `<section class="game-page">
+    <div class="game-toolbar"><div class="game-title"><div class="eyebrow">${spectatorMode ? "SPECTATING THE TABLE" : "THE TABLE IS LIVE"}</div><h1>${gameState.gameOver ? "Well played." : "The island awaits."}</h1></div><div class="game-toolbar-actions">${peerRoom ? `<button class="room-chip" data-action="copy-code"><span class="live-dot"></span> ${escapeHtml(peerRoom.roomCode)} <b>▢</b></button>` : `<span class="practice-chip">PRACTICE TABLE</span>`}${spectatorMode || (peerRoom && !peerRoom.isHost) ? `<button class="icon-btn small" data-action="leave-game" title="Leave table">↩</button>` : ""}<button class="icon-btn small" data-action="save-game" title="Save game">↧</button><button class="icon-btn small" data-action="export-log" title="Export game log">⇧</button><button class="icon-btn small" data-action="open-rules" title="Rules">?</button></div></div>
+    <div class="score-ribbon">${gameState.players.map((entry) => `<div class="score-item ${entry.id === gameState.currentPlayer ? "scoring-active" : ""}" style="--player-color:${entry.color}"><span class="score-dot"></span><span>${escapeHtml(entry.name)}</span><strong>${visibleScore(entry,gameState)}<small> VP</small></strong></div>`).join("")}<div class="score-goal"><span>FIRST TO</span><strong>${gameState.settings.target}<small> VP</small></strong></div></div>
+    <div class="game-columns"><section class="board-panel"><div class="board-panel-top"><div><span class="panel-kicker">${gameState.extensions.filter((id) => id !== "core").map((id) => getRuleModules().find((m) => m.id === id)?.name).filter(Boolean).join(" · ") || "CORE GAME"}</span><h2>Island board</h2></div><div class="dice-display">${hasRolled ? `<span class="dice-face">${gameState.dice}</span><small>ROLL TOTAL</small>` : `<span class="dice-placeholder">⚄</span><small>WAITING FOR ROLL</small>`}</div></div>
+      <div class="board-wrap">${boardGeometry(gameState.board)}<div class="map-compass"><span>N</span><i>↗</i></div></div>
+      <div class="board-legend"><span class="legend-status"><i class="${active ? "your-turn" : "their-turn"}"></i>${escapeHtml(nextPhase)}</span>${visibleAlerts ? `<span class="alert-inline">${visibleAlerts}</span>` : ""}${gameState.extensions.includes("fog") ? `<button class="why-link" data-action="toggle-fog">${fogViewEnabled ? "Hide unexplored tiles" : "Show unexplored tiles"}</button>` : ""}<button class="why-link" data-action="why-build">Why can’t I build here?</button></div>
+      <div class="build-toolbar">${setup ? `<div class="setup-hint"><span class="setup-count">${String(gameState.setupIndex + 1).padStart(2, "0")}<small>/${gameState.setupOrder.length}</small></span><span><strong>${escapeHtml(nextPhase)}</strong><small>Click a highlighted ${gameState.phase === "setup_settlement" ? "intersection" : "road edge"} on the board.</small></span></div>` : `<button class="roll-button ${isRollPhase && active ? "roll-ready" : ""}" data-action="roll" ${active && isRollPhase ? "" : "disabled"}><span class="roll-icon">⚄</span><span><strong>${betweenBuild ? "Between-turn build" : isRollPhase ? "Roll the dice" : gameState.gameOver ? "Game over" : hasRolled ? `Rolled ${gameState.dice}` : "Waiting"}</strong><small>${betweenBuild ? gameState.betweenBuildMode === "single" ? "One build per seat at 7–8 players" : "Spend resources before the next turn" : isRollPhase && active ? "Let the island decide" : "One roll begins each turn"}</small></span><span class="roll-arrow">${betweenBuild ? "✦" : "→"}</span></button><div class="build-actions">
+        ${actionButton("mode-road", "╱", "Road", "1 lumber · 1 brick", active && (hasRolled || betweenBuild) && canRoad, buildMode === "road" ? "chosen" : "")}
+        ${actionButton("mode-settlement", "⌂", "Settlement", "1 each: wood, brick, wool, grain", active && (hasRolled || betweenBuild) && canSettlement, buildMode === "settlement" ? "chosen" : "")}
+        ${actionButton("mode-city", "⌂", "City", "2 grain · 3 ore", active && (hasRolled || betweenBuild) && canCity, buildMode === "city" ? "chosen" : "")}
+        ${actionButton("buy-development", "✧", "Development card", "1 wool · 1 grain · 1 ore", active && !betweenBuild && hasRolled && canDevelopment)}
+      </div><div class="turn-controls">${betweenBuild ? "" : `<button class="text-button" data-action="open-trade" ${!active || !hasRolled ? "aria-disabled=true" : ""}>⇄ Trade</button><button class="text-button" data-action="open-bank" ${!active || !hasRolled ? "aria-disabled=true" : ""}>⚓ Bank / port</button>${played.length ? `<button class="text-button" data-action="open-cards">✧ Play card (${played.length})</button>` : ""}`}<button class="end-turn" data-action="${betweenBuild ? "pass-between-build" : "end-turn"}" ${!active || (!hasRolled && !betweenBuild) ? "disabled" : ""}>${betweenBuild ? "Pass build →" : "End turn →"}</button></div>`}</div>
+      <div class="players-strip">${renderPlayers(gameState)}</div>
+    </section><aside class="side-column"><section class="side-panel hand-panel"><div class="panel-heading small-heading"><div><span class="panel-kicker">${spectatorMode ? "WATCHING AS" : "YOUR INVENTORY"}</span><h2>${escapeHtml(player?.name ?? (spectatorMode ? "Spectator" : "Player"))}</h2></div><span class="hand-count">${Object.values(player?.resources ?? {}).reduce((a,b)=>a+b,0)}<small> CARDS</small></span></div>${player ? renderResources(player) : ""}<div class="pieces-line"><span><i class="piece-road" style="--player-color:${player?.color}"></i> Roads <b>${player?.pieces.roads ?? "—"}/15</b></span><span><i class="piece-house" style="--player-color:${player?.color}"></i> Settlements <b>${player?.pieces.settlements ?? "—"}/5</b></span><span><i class="piece-city" style="--player-color:${player?.color}"></i> Cities <b>${player?.pieces.cities ?? "—"}/4</b></span></div><div class="awards-line">${gameState.awardHolders.road === localPlayerId ? `<span>↗ LONGEST ROAD</span>` : ""}${gameState.awardHolders.army === localPlayerId ? `<span>✧ LARGEST ARMY</span>` : ""}${!gameState.awardHolders.road && !gameState.awardHolders.army ? `<small>${spectatorMode ? "Awards add two points to their holder." : "Earn 2 bonus points with the longest road or largest army."}</small>` : ""}</div><div class="dev-hand"><div><span>DEVELOPMENT CARDS</span><small>${player?.development.length ?? (spectatorMode ? "hidden" : 0)} in hand</small></div>${spectatorMode ? "" : `<button data-action="open-cards">View cards →</button>`}</div></section>
+      <section class="side-panel awards-panel"><div class="panel-heading small-heading"><div><span class="panel-kicker">THE RACE</span><h2>On the board</h2></div><button class="text-button small" data-action="open-rules">RULES ↗</button></div><div class="race-list">${gameState.players.map((entry) => `<div class="race-row"><span class="race-color" style="--player-color:${entry.color}"></span><span class="race-name">${escapeHtml(entry.name)}</span><span class="race-pips">${countPips(visibleScore(entry,gameState))}<i>${"○".repeat(Math.max(0, Math.min(5, gameState.settings.target - visibleScore(entry,gameState))))}</i></span><strong>${visibleScore(entry,gameState)}</strong></div>`).join("")}</div><div class="award-pills"><span class="${gameState.awardHolders.road !== null ? "held" : ""}">↗ ROAD · ${gameState.players.find((p)=>p.id===gameState.awardHolders.road)?.name ?? "5+ needed"}</span><span class="${gameState.awardHolders.army !== null ? "held" : ""}">✧ ARMY · ${gameState.players.find((p)=>p.id===gameState.awardHolders.army)?.name ?? "3+ needed"}</span></div></section>
+      <section class="side-panel log-panel"><div class="panel-heading small-heading"><div><span class="panel-kicker">AT THE TABLE</span><h2>Recent story</h2></div><button class="text-button small" data-action="export-log">EXPORT ↗</button></div><div class="log-list">${gameState.log.slice(0, 7).map((entry) => `<div class="log-entry ${entry.type}"><i></i><span>${escapeHtml(entry.text)}</span></div>`).join("")}</div></section>
+      <section class="side-panel chat-panel"><div class="panel-heading small-heading"><div><span class="panel-kicker">SAME TABLE</span><h2>${gameState.teams && chatTeamOnly && !spectatorMode ? "Team chat" : "Table chat"}</h2></div>${gameState.teams && !spectatorMode ? `<button class="chat-lock chat-mode" data-action="toggle-chat">${chatTeamOnly ? "TEAM" : "ALL"}</button>` : `<span class="chat-lock">${spectatorMode ? "READ ONLY" : "PRIVATE"}</span>`}</div><div class="chat-list">${chatMessages.slice(0, 5).map((message) => `<div class="chat-message"><b style="color:${cssColor(message.playerId)}">${escapeHtml(gameState.players[message.playerId]?.name ?? "Player")}</b><span>${escapeHtml(message.text)}</span></div>`).join("") || `<p class="empty-chat">No messages yet. Say hello.</p>`}</div>${spectatorMode ? "" : `<form class="chat-form" id="chat-form"><input name="message" maxlength="240" placeholder="${gameState.teams && chatTeamOnly ? "Only teammates can see this…" : "Say something kind…"}"/><button aria-label="Send message">↗</button></form>`}</section>
+    </aside></div>
+    ${gameState.gameOver ? `<div class="winner-banner"><div class="winner-mark">✦</div><div><span>TABLE COMPLETE</span><h2>${gameState.teams ? `Team ${gameState.gameOver.team + 1} wins!` : `${escapeHtml(gameState.players[gameState.gameOver.playerId]?.name ?? "Someone")} wins!`}</h2><small>${gameState.gameOver.points} points · ${gameState.settings.target} required</small></div><button class="button primary" data-action="new-room">Play again ↗</button></div>` : ""}
+  </section>`;
+  if (colorblind) document.body.classList.add("colorblind");
+}
+
+function renderModal() {
+  if (!modal) return "";
+  let body = ""; let title = ""; let kicker = "THE TABLE";
+  if (modal.type === "trade") {
+    title = "Make a deal."; kicker = "PLAYER TRADE";
+    body = `<form id="trade-form" class="modal-form"><label>Offer<select name="give">${RESOURCES.map((resource) => `<option value="${resource}">${RESOURCE_GLYPHS[resource]} ${RESOURCE_LABELS[resource]} (${myPlayer()?.resources[resource] ?? 0})</option>`).join("")}</select><input type="number" name="giveCount" min="1" value="1"/></label><label>To player<select name="targetId">${gameState.players.filter((player) => player.id !== localPlayerId).map((player) => `<option value="${player.id}">${escapeHtml(player.name)}</option>`).join("")}</select></label><label>For<select name="get">${RESOURCES.map((resource) => `<option value="${resource}">${RESOURCE_GLYPHS[resource]} ${RESOURCE_LABELS[resource]}</option>`).join("")}</select><input type="number" name="getCount" min="1" value="1"/></label><button class="button primary" type="submit">Offer trade →</button></form><div class="incoming-trades">${gameState.offers.filter((offer) => offer.to === localPlayerId).map((offer) => `<div class="trade-offer"><span><b>${escapeHtml(gameState.players[offer.from].name)}</b> offers ${offer.giveCount} ${offer.give} for ${offer.getCount} ${offer.get}</span><span><button data-action="accept-trade" data-offer="${offer.id}">Accept</button><button data-action="decline-trade" data-offer="${offer.id}">Decline</button></span></div>`).join("")}</div>`;
+  } else if (modal.type === "bank") {
+    title = "Find your ratio."; kicker = "BANK & PORTS";
+    body = `<p class="modal-copy">Trade with the bank at your table ratio, or improve your offer with a port where you have a settlement or city.</p><form id="bank-form" class="modal-form bank-form"><label>Give<select name="give">${RESOURCES.map((resource) => `<option value="${resource}">${RESOURCE_GLYPHS[resource]} ${RESOURCE_LABELS[resource]}</option>`).join("")}</select></label><label>Cards<select name="amount">${[4,3,2].map((n) => `<option value="${n}">${n} cards</option>`).join("")}</select></label><span class="swap-arrow">→</span><label>Receive<select name="get">${RESOURCES.map((resource) => `<option value="${resource}">${RESOURCE_GLYPHS[resource]} ${RESOURCE_LABELS[resource]}</option>`).join("")}</select></label><button class="button primary" type="submit">Make the trade</button></form><p class="modal-footnote">Port access is counted from settlements and cities at a port edge.</p>`;
+  } else if (modal.type === "discard") {
+    const required = gameState.pendingDiscards.find((entry) => entry.playerId === localPlayerId)?.count ?? 0;
+    title = `Set aside ${required} cards.`; kicker = "THE ROBBER ROLLED A 7";
+    body = `<form id="discard-form" class="modal-form discard-form"><p class="modal-copy">Choose exactly ${required} cards to discard. Your current hand is shown below.</p>${RESOURCES.map((resource) => `<label class="discard-row"><span>${RESOURCE_GLYPHS[resource]} ${RESOURCE_LABELS[resource]} · ${myPlayer()?.resources[resource] ?? 0}</span><input type="number" min="0" max="${myPlayer()?.resources[resource] ?? 0}" name="${resource}" value="0"/></label>`).join("")}<button class="button primary" type="submit">Discard cards →</button></form>`;
+  } else if (modal.type === "cards") {
+    title = "A little something up your sleeve."; kicker = "DEVELOPMENT CARDS";
+    const cards = myPlayer()?.development ?? [];
+    body = cards.length ? `<div class="card-list">${cards.map((card, index) => `<div class="dev-card"><span>✧</span><div><strong>${card.type === "victory_point" ? "Victory point" : escapeHtml(card.type.replaceAll("_", " "))}</strong><small>${card.type === "victory_point" ? "Counted toward your score" : card.boughtTurn === gameState.turn ? "Available next turn" : "Ready to play"}</small></div>${card.type === "victory_point" || card.boughtTurn === gameState.turn || gameState.usedDevelopment ? "" : `<button data-action="play-card" data-card="${card.type}">Play →</button>`}</div>`).join("")}</div>` : `<p class="modal-copy">No cards in hand yet. Buy a development card with wool, grain, and ore.</p>`;
+  } else if (modal.type === "card-pick") {
+    title = modal.card === "monopoly" ? "Call a monopoly." : "Choose your resources."; kicker = "PLAY A DEVELOPMENT CARD";
+    body = modal.card === "monopoly" ? `<p class="modal-copy">Choose a resource. Each other player gives you every card of that kind.</p><div class="resource-choice">${RESOURCES.map((r) => `<button data-action="confirm-card" data-resource="${r}">${RESOURCE_GLYPHS[r]} ${RESOURCE_LABELS[r]}</button>`).join("")}</div>` : `<p class="modal-copy">Choose two cards to collect from the bank.</p><div class="resource-choice">${RESOURCES.map((r) => `<button data-action="pick-plenty" data-resource="${r}">${RESOURCE_GLYPHS[r]} ${RESOURCE_LABELS[r]} <small>${modal.picks.filter((p)=>p===r).length}</small></button>`).join("")}</div><div class="plenty-actions"><span>${modal.picks.length}/2 selected</span><button class="button primary" data-action="confirm-plenty" ${modal.picks.length === 2 ? "" : "disabled"}>Collect →</button></div>`;
+  } else if (modal.type === "help") {
+    title = "A quick guide to the island."; kicker = "RULEBOOK · CORE GAME";
+    const list = [
+      ["Setup", "Players place two settlements and two connecting roads. The second settlement gives one starting resource for every adjacent productive hex."],
+      ["The roll", "On your turn, roll two dice. Every settlement touching a matching number receives one resource; a city receives two. A 7 makes large hands discard half, then moves the robber."],
+      ["Build", "Roads need lumber and brick. Settlements need one of each basic resource and must stay two intersections apart. Cities upgrade your settlements."],
+      ["Ports", "A settlement or city at the end of a port edge gives a better bank trade ratio. Resource ports trade that resource at 2:1; general ports at 3:1."],
+      ["Awards & cards", "The longest connected road (5+) and largest army (3+ Knights) are each worth two points. Development cards include Knights, progress actions, and hidden victory points."],
+      ["Win", `Reach ${gameState?.settings.target ?? 10} victory points on your turn to win. In team mode, players share a victory.`],
+      ...getRuleModules().filter((module) => module.id !== "core").map((module) => [module.name, `${module.description} ${module.implementation === "scaffold" ? "This mode is a rules scaffold; its scenario mechanics are not active yet." : `Includes ${module.features.join(", ")}.`}`]),
+    ];
+    body = `<label class="rule-search"><span>⌕</span><input id="rule-search" value="${escapeHtml(searchRules)}" placeholder="Search a rule…"/></label><div class="rulebook-list">${list.filter(([heading, text]) => `${heading} ${text}`.toLowerCase().includes(searchRules.toLowerCase())).map(([heading,text]) => `<details open><summary>${heading}<span>+</span></summary><p>${text}</p></details>`).join("") || `<p class="modal-copy">No matching rule. Try another word.</p>`}</div><div class="module-footnote">Expansion module scaffolds appear in the lobby. Full scenario rules are still being built.</div>`;
+  } else if (modal.type === "tutorial") {
+    title = "A three-minute start."; kicker = "QUICK TUTORIAL";
+    const steps = [["1 / Find your foothold", "At setup, pick two good intersections and place a road beside each settlement. Mix your numbers and resources so you have options."], ["2 / Roll for resources", "Roll at the start of your turn. Settlements collect one matching resource; cities collect two. Seven moves the robber after any required discards."], ["3 / Grow your network", "Build connected roads and settlements, upgrade to cities, and trade spare cards with players or the bank. Ports can improve your bank ratio."], ["4 / Reach the goal", "Collect points from settlements, cities, awards, and hidden victory point cards. Be the first to reach the target score on your turn."]];
+    const step = Math.max(0, Math.min(steps.length - 1, modal.step ?? 0));
+    body = `<div class="tutorial-step"><span class="tutorial-number">${steps[step][0]}</span><p>${steps[step][1]}</p></div><div class="tutorial-controls"><button class="button quiet" data-action="tutorial-prev" ${step===0?"disabled":""}>← Previous</button><span>${step+1} / ${steps.length}</span><button class="button primary" data-action="tutorial-next">${step===steps.length-1?"Done":"Next →"}</button></div>`;
+  } else if (modal.type === "why") {
+    title = "Let’s find the reason."; kicker = "BUILDING HELP";
+    const player = myPlayer();
+    let reason = !gameState ? "Open a table to see why an action is unavailable." : gameState.gameOver ? "The game is over." : !myTurn() ? "It’s another player’s turn. You can build when the turn comes back around." : gameState.phase === "discard" ? "Finish your required discard first." : gameState.phase === "move_robber" ? "Move the robber before building." : gameState.phase === "setup_settlement" ? "Choose a highlighted intersection for your setup settlement." : gameState.phase === "setup_road" ? "Choose a highlighted road edge beside your new settlement." : gameState.phase === "main" && gameState.dice === null ? "Roll first. Building and trading unlock after the dice roll." : "Choose a build action, then click a highlighted road edge or intersection.";
+    if (player && ["main", "between_build"].includes(gameState.phase) && myTurn() && (gameState.dice !== null || gameState.phase === "between_build")) {
+      if (buildMode === "road") reason = player.pieces.roads >= 15 ? "You have used all fifteen road pieces." : !canPay(player, "road") && gameState.freeRoads <= 0 ? "Roads cost one lumber and one brick." : legalRoads(gameState, localPlayerId).length === 0 ? "No open road edge connects to your network." : "Choose one of the highlighted road edges that touches your road or settlement network.";
+      else if (buildMode === "settlement") reason = player.pieces.settlements >= 5 ? "You have used all five settlement pieces." : !canPay(player, "settlement") ? "Settlements cost one each of lumber, brick, wool, and grain." : legalVertices(gameState, localPlayerId).length === 0 ? "No legal intersection is open beside your road network. Settlements need one empty intersection between each other." : "Choose a highlighted intersection beside one of your roads, with no neighboring settlement or city.";
+      else if (buildMode === "city") reason = !player.structures.some((building) => building.kind === "settlement") ? "A city upgrades one of your settlements." : player.pieces.cities >= 4 ? "You have used all four city pieces." : !canPay(player, "city") ? "Cities cost two grain and three ore." : "Click one of your highlighted settlements to upgrade it.";
+      else if (gameState.phase === "between_build") reason = gameState.betweenBuildMode === "single" ? "Choose one build action and a highlighted spot, or pass." : "Choose a build action and spend any resources before the next player starts their turn.";
+    }
+    body = `<p class="modal-copy">${reason}</p><button class="button secondary" data-action="open-rules">Read the core rules →</button>`;
+  } else if (modal.type === "bots") {
+    title = "Let the bots play."; kicker = "BOT BALANCE LAB";
+    const result = modal.results;
+    body = `${modal.progress ? `<div class="sim-progress"><span>GAME ${modal.progress.completed} / ${modal.progress.total}</span><div><i style="width:${Math.round(modal.progress.completed / modal.progress.total * 100)}%"></i></div></div>` : ""}${result ? `<div class="sim-results"><div class="sim-wins">${result.wins.map((entry)=>`<div><span class="seat-color" style="--seat-color:var(--player-${entry.id})">${entry.id+1}</span><strong>${escapeHtml(entry.name)}</strong><span>${entry.wins} win${entry.wins===1?"":"s"}</span></div>`).join("")}</div><div class="sim-games">${result.games.map((game,index)=>`<p><b>Game ${index+1}</b><span>${escapeHtml(game.winner)} · ${game.points} VP · ${game.rounds} rounds</span></p>`).join("")}</div>${result.capped?`<small>${result.capped} game(s) reached the turn cap.</small>`:""}</div>` : `<form id="bot-sim-form" class="modal-form"><label>Players<select name="players">${[2,3,4,5,6,7,8].map((n)=>`<option value="${n}" ${n===4?"selected":""}>${n} bots</option>`).join("")}</select></label><label>Games<select name="games">${[1,3,5].map((n)=>`<option value="${n}" ${n===3?"selected":""}>${n} game${n===1?"":"s"}</option>`).join("")}</select></label><label>Difficulty<select name="difficulty">${["easy","normal","hard"].map((level)=>`<option ${level==="normal"?"selected":""}>${level}</option>`).join("")}</select></label><button class="button primary" type="submit" ${modal.running?"disabled":""}>${modal.running?"Simulation running…":"Run simulation →"}</button></form>`}<p class="modal-footnote">Each result uses the same core rules and a freshly shuffled board. Games that reach the action cap are shown separately.</p>`;
+  }
+  return `<div class="modal-backdrop" data-action="close-modal"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button class="modal-close" data-action="close-modal" aria-label="Close">×</button><span class="panel-kicker">${kicker}</span><h2 id="modal-title">${title}</h2>${body}</section></div>`;
+}
+
+function renderEditor() {
+  setStatus("Map workshop · shape your island");
+  const tile = editorMap.tiles[editorSelection] ?? editorMap.tiles[0];
+  const board = createBoard({ customMap: editorMap });
+  const balance = checkMapBalance(board);
+  const ports = editorMap.ports ?? [];
+  app.innerHTML = `<section class="editor-page"><div class="page-heading"><div><div class="eyebrow">MAP WORKSHOP</div><h1>Draw an island.</h1><p>Every map gets its own little character. Change the terrain and numbers, check the balance, and pass it around.</p></div><div class="tool-actions"><button class="button quiet" data-action="back-home">← Back to table</button></div></div>
+    <div class="editor-layout"><section class="editor-board-panel"><div class="board-panel-top"><div><span class="panel-kicker">CUSTOM LAYOUT</span><h2>${escapeHtml(editorMap.name ?? "Untitled island")}</h2></div><div class="balance-score"><strong>${balance.score}</strong><small>MAP SCORE</small></div></div><div class="editor-board board-wrap">${boardGeometry(board, { isEditor: true })}</div><div class="editor-legend"><span>◉ Select a hex to edit</span><span>${editorMap.tiles.length} terrain hexes · ${ports.length} ports</span></div></section>
+      <aside class="side-column editor-controls"><section class="side-panel"><div class="panel-heading small-heading"><div><span class="panel-kicker">SELECTED HEX</span><h2>Hex ${String(editorSelection + 1).padStart(2,"0")}</h2></div></div><label class="setting editor-field"><span>Terrain</span><select id="edit-terrain">${TERRAIN.map((terrain) => `<option value="${terrain}" ${terrain === tile.terrain ? "selected" : ""}>${TERRAIN_LABELS[terrain]}</option>`).join("")}</select></label><label class="setting editor-field"><span>Number token</span><select id="edit-number">${["none",2,3,4,5,6,8,9,10,11,12].map((number) => `<option value="${number}" ${String(tile.number ?? "none") === String(number) ? "selected" : ""}>${number === "none" ? "No number" : number}</option>`).join("")}</select></label><label class="setting editor-field"><span>Map name</span><input id="map-name" maxlength="36" value="${escapeHtml(editorMap.name ?? "My island")}"/></label><div class="field-help">A desert hex has no number and starts with the robber.</div></section>
+        <section class="side-panel"><div class="panel-heading small-heading"><div><span class="panel-kicker">PORTS</span><h2>Harbor edges</h2></div></div><div class="port-editor">${ports.map((port,index) => `<label><span>Port ${index+1}</span><select data-port="${index}"><option value="3:any" ${!port.resource ? "selected" : ""}>3:1 General</option>${RESOURCES.map((resource)=>`<option value="2:${resource}" ${port.resource===resource?"selected":""}>2:1 ${RESOURCE_LABELS[resource]}</option>`).join("")}</select></label>`).join("")}</div></section>
+        <section class="side-panel balance-panel"><div class="panel-heading small-heading"><div><span class="panel-kicker">BALANCE CHECK</span><h2>${balance.score >= 75 ? "Looks steady." : "A few things to tune."}</h2></div><span class="score-mark">${balance.score}</span></div><div class="balance-notes">${balance.notes.map((note) => `<p>${escapeHtml(note)}</p>`).join("")}</div></section>
+        <section class="side-panel"><div class="panel-heading small-heading"><div><span class="panel-kicker">SAVE & SHARE</span><h2>Your maps</h2></div></div><div class="map-actions"><button class="button primary" data-action="save-map">Save this map</button><button class="button secondary" data-action="share-map">Share link</button><button class="button quiet" data-action="export-map">Export JSON</button><label class="button quiet file-button">Import JSON<input type="file" id="map-import" accept="application/json,.json"/></label></div><div class="saved-map-list">${maps.map((saved,index)=>`<button data-action="load-map" data-map-index="${index}"><span>⌖</span><span>${escapeHtml(saved.name ?? `Map ${index+1}`)}</span><small>OPEN →</small></button>`).join("") || `<small>No saved maps yet.</small>`}</div></section>
+      </aside>
+    </div><div class="editor-bottom-note">Map JSON carries board terrain, number tokens, and port settings. Share links encode the map in the URL.</div>
+  </section>`;
+}
+
+function render() {
+  document.body.classList.toggle("colorblind", colorblind);
+  if (screen !== "game") { clearTimeout(botTimer); clearTimeout(turnTimeout); botTimer = null; turnTimeout = null; turnTimerKey = ""; }
+  if (screen === "home") renderHome();
+  else if (screen === "lobby") renderLobby();
+  else if (screen === "game") { renderGame(); scheduleBots(); scheduleTurnTimer(); }
+  else if (screen === "editor") renderEditor();
+  if (modal?.type === "host") app.insertAdjacentHTML("beforeend", getLobbyForm());
+  else if (modal) app.insertAdjacentHTML("beforeend", renderModal());
+}
+
+function makeNetwork() {
+  if (peerRoom) peerRoom.destroy();
+  const room = new PeerRoom(); peerRoom = room;
+  room.on("join", ({ playerId, name, resumed }) => {
+    room.setGuestName(playerId, name);
+    if (gameState) {
+      const player = gameState.players[playerId];
+      if (player) { player.name = name; player.bot = false; player.difficulty = "normal"; room.broadcastState(gameState); }
+    } else lobbyGuests.set(playerId, { name });
+    toast(`${name} ${resumed ? "reconnected" : "joined the table"}.`); render();
+  });
+  room.on("leave", (playerId) => {
+    if (gameState?.players[playerId]) { gameState.players[playerId].bot = true; gameState.players[playerId].difficulty = "normal"; room.broadcastState(gameState); toast(`${gameState.players[playerId].name} left. A bot has their seat.`); }
+    else lobbyGuests.delete(playerId);
+    render();
+  });
+  room.on("lobby", (guests) => {
+    if (!gameState) { for (const guest of guests) if (lobbyGuests.has(guest.playerId)) room.setGuestName(guest.playerId, lobbyGuests.get(guest.playerId).name); render(); }
+  });
+  room.on("action", (action) => applyAuthoritative(action));
+  room.on("state", (state) => { gameState = state; fogViewEnabled = state.extensions.includes("fog") && !spectatorMode; screen = "game"; localStorage.setItem(SAVE_KEY, JSON.stringify({ gameState, localPlayerId, roomCode: peerRoom?.roomCode ?? null, isHost: !!peerRoom?.isHost, spectator: spectatorMode })); render(); });
+  room.on("seat", ({ playerId, spectator }) => { spectatorMode = !!spectator; localPlayerId = spectatorMode ? -1 : playerId; if (playerId !== null) localStorage.setItem(`catan-seat-${room.roomCode}`, String(playerId)); });
+  room.on("error", (message) => toast(message, "error"));
+  room.on("disconnect", (message) => { toast(message, "error"); screen = "home"; spectatorMode = false; render(); });
+  return room;
+}
+
+function saveGame() {
+  if (!gameState) return;
+  localStorage.setItem(SAVE_KEY, JSON.stringify({ gameState, localPlayerId, roomCode: peerRoom?.roomCode ?? null, isHost: !!peerRoom?.isHost, spectator: spectatorMode }));
+  toast("Game saved in this browser.");
+}
+
+function applyAuthoritative(action) {
+  if (!gameState) return;
+  try {
+    gameState = reduceGame(gameState, action);
+    if (peerRoom?.isHost) peerRoom.broadcastState(gameState);
+    if (action.playerId === localPlayerId && ["roll", "setup_settlement", "build_settlement", "build_city"].includes(action.type)) playTick(action.type === "roll" ? 220 : 390);
+    saveQuietly(); render();
+  } catch (error) {
+    if (action.playerId === localPlayerId || !peerRoom || peerRoom.isHost) toast(error.message, "error");
+  }
+}
+
+function perform(type, data = {}) {
+  if (!gameState) return;
+  if (spectatorMode) { toast("Spectators can watch but cannot take actions."); return; }
+  const action = { type, playerId: localPlayerId, ...data };
+  if (peerRoom && !peerRoom.isHost) peerRoom.sendAction(action);
+  else applyAuthoritative(action);
+}
+
+function saveQuietly() {
+  localStorage.setItem(SAVE_KEY, JSON.stringify({ gameState, localPlayerId, roomCode: peerRoom?.roomCode ?? null, isHost: !!peerRoom?.isHost, spectator: spectatorMode }));
+}
+
+async function resumeSavedGame() {
+  const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
+  if (!saved?.gameState) throw new Error("There is no saved table in this browser.");
+  if (saved.roomCode && !saved.isHost) {
+    localStorage.setItem(`catan-seat-${saved.roomCode}`, String(saved.localPlayerId ?? 1));
+    await joinRoom(saved.roomCode, !!saved.spectator); return;
+  }
+  gameState = saved.gameState; localPlayerId = 0; spectatorMode = false; fogViewEnabled = gameState.extensions.includes("fog");
+  if (saved.roomCode && saved.isHost) {
+    peerRoom = makeNetwork(); isOnlineHost = true; screen = "game";
+    await peerRoom.createHost({ maxSeats: gameState.players.length, roomCode: saved.roomCode });
+    peerRoom.hostBegin(gameState);
+  } else peerRoom = null;
+  screen = "game"; render(); toast("Saved game restored on this browser.");
+}
+
+function startPractice() {
+  peerRoom?.destroy(); peerRoom = null; isOnlineHost = false; localPlayerId = 0; spectatorMode = false;
+  const map = selectedMode === "beginner" ? beginnerMap() : selectedMode === "custom" ? (queryMap ?? editorMap) : selectedMode.startsWith("saved:") ? maps[Number(selectedMode.split(":")[1])] : queryMap;
+  gameState = createGame({ names: [playerName], botCount: 3, settings: lobbySettings, extensions: currentExtensions(), customMap: map, teams: selectedExtensions.has("teams") });
+  fogViewEnabled = gameState.extensions.includes("fog"); revealedBefore = new Set();
+  screen = "game"; modal = null; setStatus("Practice table"); render();
+}
+
+async function createOnlineRoom() {
+  setName(document.querySelector("#profile-name")?.value ?? playerName);
+  lobbyGuests = new Map(); gameState = null; localPlayerId = 0; screen = "lobby"; isOnlineHost = true; spectatorMode = false;
+  const requestedSeats = document.querySelector("#start-seats")?.value; if (requestedSeats) lobbySeats = Math.max(2, Math.min(8, Number(requestedSeats)));
+  render();
+  const room = makeNetwork();
+  try { await room.createHost({ maxSeats: lobbySeats }); toast(`Room ${room.roomCode} is ready.`); render(); }
+  catch (error) { peerRoom = null; screen = "home"; toast(error.message, "error"); render(); }
+}
+
+async function joinRoom(code, spectate = false) {
+  const normalized = code.trim().toUpperCase(); if (!normalized) { toast("Enter a room code first.", "error"); return; }
+  const room = makeNetwork(); screen = "lobby"; isOnlineHost = false; setStatus("Connecting to the table…"); render();
+  const resumeId = localStorage.getItem(`catan-seat-${normalized}`);
+  spectatorMode = spectate;
+  try { await room.join(normalized, playerName, spectate || resumeId === null ? null : Number(resumeId), spectate); screen = "lobby"; toast(spectate ? "Connected as a spectator." : "Connected. Waiting for the host."); render(); }
+  catch (error) { room.destroy(); peerRoom = null; screen = "home"; spectatorMode = false; toast(error.message, "error"); render(); }
+}
+
+function startOnlineGame() {
+  if (!peerRoom?.isHost) return;
+  if (selectedExtensions.has("teams") && ![4,6,8].includes(lobbySeats)) { toast("Team tables use 4, 6, or 8 seats.", "error"); return; }
+  const humans = [{ id: 0, name: playerName }, ...[...lobbyGuests.entries()].sort((a,b)=>a[0]-b[0]).map(([id,guest])=>({ id, name: guest.name }))];
+  const names = humans.map((entry) => entry.name);
+  const botCount = Math.max(0, lobbySeats - names.length);
+  const map = selectedMode === "beginner" ? beginnerMap() : selectedMode === "custom" ? (queryMap ?? editorMap) : selectedMode.startsWith("saved:") ? maps[Number(selectedMode.split(":")[1])] : queryMap;
+  gameState = createGame({ names, botCount, settings: lobbySettings, extensions: currentExtensions(), customMap: map, teams: selectedExtensions.has("teams") });
+  fogViewEnabled = gameState.extensions.includes("fog"); revealedBefore = new Set();
+  const assigned = new Set();
+  for (const [index, entry] of humans.entries()) { gameState.players[index].id = entry.id; gameState.players[index].color = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"][entry.id]; assigned.add(entry.id); }
+  let nextId = 0;
+  for (const player of gameState.players.filter((entry) => entry.bot)) { while (assigned.has(nextId)) nextId++; player.id = nextId; player.color = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"][nextId]; assigned.add(nextId); }
+  gameState.players.sort((a, b) => a.id - b.id);
+  if (gameState.teams) gameState.players.forEach((player) => { player.team = player.id % 2; });
+  gameState.setupOrder = [...gameState.players.map((p) => p.id), ...gameState.players.map((p) => p.id).reverse()];
+  gameState.currentPlayer = gameState.players[0].id;
+  screen = "game"; peerRoom.hostBegin(gameState); render();
+}
+
+function scheduleBots() {
+  clearTimeout(botTimer);
+  if (!gameState || gameState.gameOver || !peerRoom?.isHost && screen !== "game") return;
+  if (peerRoom && !peerRoom.isHost) return;
+  const candidate = gameState.phase === "discard" ? gameState.pendingDiscards.find((entry) => gameState.players[entry.playerId]?.bot)?.playerId : (gameState.phase === "move_robber" ? gameState.robberOwner : gameState.currentPlayer);
+  if (candidate === undefined || !gameState.players[candidate]?.bot) return;
+  botTimer = setTimeout(() => {
+    if (!gameState) return;
+    const action = chooseBotAction(gameState, candidate);
+    if (action) applyAuthoritative(action);
+  }, 720);
+}
+
+function scheduleTurnTimer() {
+  if (peerRoom && !peerRoom.isHost) return;
+  const settings = gameState?.settings;
+  if (!gameState || gameState.gameOver || gameState.phase !== "main" || gameState.dice === null || !settings?.turnTimer) { clearTimeout(turnTimeout); turnTimerKey = ""; return; }
+  const key = `${gameState.gameId ?? "saved"}:${gameState.turn}:${gameState.currentPlayer}:${gameState.dice}`;
+  if (turnTimerKey === key) return;
+  clearTimeout(turnTimeout); turnTimerKey = key;
+  turnTimeout = setTimeout(() => {
+    if (screen === "game" && gameState && gameState.phase === "main" && gameState.dice !== null && `${gameState.gameId ?? "saved"}:${gameState.turn}:${gameState.currentPlayer}:${gameState.dice}` === key) applyAuthoritative({ type: "end_turn", playerId: gameState.currentPlayer });
+  }, Number(settings.turnTimer) * 1000);
+}
+
+function playTick(frequency = 330) {
+  if (!soundOn) return;
+  try { const context = new AudioContext(); const oscillator = context.createOscillator(); const gain = context.createGain(); oscillator.frequency.value = frequency; oscillator.type = "sine"; gain.gain.value = .035; oscillator.connect(gain); gain.connect(context.destination); oscillator.start(); gain.gain.exponentialRampToValueAtTime(.001, context.currentTime + .12); oscillator.stop(context.currentTime + .12); oscillator.onended = () => context.close(); } catch { /* Audio is an optional enhancement. */ }
+}
+
+function downloadText(name, content, type) {
+  const url = URL.createObjectURL(new Blob([content], { type })); const link = document.createElement("a"); link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function encodeMap(map) { const bytes = new TextEncoder().encode(JSON.stringify(map)); let binary = ""; bytes.forEach((b) => binary += String.fromCharCode(b)); return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""); }
+function decodeMap(value) { try { const binary = atob(value.replaceAll("-", "+").replaceAll("_", "/")); const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0)); return JSON.parse(new TextDecoder().decode(bytes)); } catch { return null; } }
+function getMapFromUrl() { const params = new URLSearchParams(location.search); const code = params.get("map"); return code ? decodeMap(code) : null; }
+function openEditor() { screen = "editor"; modal = null; editorSelection = 0; render(); }
+
+function clickGameBoard(event) {
+  if (!gameState) return;
+  const hit = event.target.closest("[data-tile],[data-vertex],[data-edge]"); if (!hit) return;
+  if (hit.hasAttribute("data-tile") && gameState.phase === "move_robber" && gameState.robberOwner === localPlayerId) { perform("move_robber", { tileId: Number(hit.dataset.tile) }); buildMode = null; return; }
+  if (hit.hasAttribute("data-vertex")) {
+    const vertexId = Number(hit.dataset.vertex);
+    if (gameState.phase === "setup_settlement" && gameState.currentPlayer === localPlayerId) perform("setup_settlement", { vertexId });
+    else if (["main", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "settlement") { perform("build_settlement", { vertexId }); buildMode = null; }
+    else if (["main", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "city") { perform("build_city", { vertexId }); buildMode = null; }
+    else if (gameState.phase === "move_robber") toast("Choose a hex to move the robber.");
+  }
+  if (hit.hasAttribute("data-edge")) {
+    const edgeId = Number(hit.dataset.edge);
+    if (gameState.phase === "setup_road" && gameState.currentPlayer === localPlayerId) perform("setup_road", { edgeId });
+    else if (["main", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "road") { perform("build_road", { edgeId }); if (gameState.freeRoads <= 0) buildMode = null; }
+  }
+  render();
+}
+
+function updateEditor(event) {
+  if (event.target.id === "edit-terrain") {
+    editorMap.tiles[editorSelection].terrain = event.target.value;
+    if (event.target.value === "desert") editorMap.tiles[editorSelection].number = null;
+    else if (!editorMap.tiles[editorSelection].number) editorMap.tiles[editorSelection].number = 5;
+    render();
+  } else if (event.target.id === "edit-number") {
+    editorMap.tiles[editorSelection].number = event.target.value === "none" ? null : Number(event.target.value);
+    render();
+  } else if (event.target.id === "map-name") {
+    editorMap.name = event.target.value;
+  } else if (event.target.matches("[data-port]")) {
+    const [ratio, resource] = event.target.value.split(":"); editorMap.ports[Number(event.target.dataset.port)] = { ...editorMap.ports[Number(event.target.dataset.port)], ratio: Number(ratio), resource: resource === "any" ? null : resource }; render();
+  } else if (event.target.id === "seat-count") {
+    const requested = Number(event.target.value);
+    if (requested < lobbyGuests.size + 1) { toast("Seat count must include everyone already connected.", "error"); render(); return; }
+    lobbySeats = requested; if (peerRoom) peerRoom.maxSeats = lobbySeats; render();
+  } else if (event.target.matches("[data-layout]")) {
+    selectedMode = event.target.value; render();
+  } else if (event.target.matches("[data-setting]")) {
+    const key = event.target.dataset.setting; lobbySettings[key] = event.target.type === "checkbox" ? event.target.checked : ["botDifficulty", "setupVariant"].includes(key) ? event.target.value : Number.parseInt(event.target.value, 10); render();
+  }
+}
+
+function formValues(form) { return Object.fromEntries(new FormData(form).entries()); }
+
+app.addEventListener("click", async (event) => {
+  if (screen === "editor" && event.target.closest(".editor-svg [data-tile]")) { editorSelection = Number(event.target.closest(".editor-svg [data-tile]").dataset.tile); render(); return; }
+  if (screen === "game" && event.target.closest(".board-svg") && !event.target.closest("[data-action]")) { clickGameBoard(event); return; }
+  const button = event.target.closest("[data-action], [data-extension]"); if (!button) return;
+  const action = button.dataset.action;
+  if (button.dataset.extension) { const id = button.dataset.extension; if (selectedExtensions.has(id)) selectedExtensions.delete(id); else selectedExtensions.add(id); render(); return; }
+  switch (action) {
+    case "practice": startPractice(); break;
+    case "new-room": screen = "home"; modal = { type: "host" }; render(); break;
+    case "host-room": createOnlineRoom(); break;
+    case "open-host": modal = { type: "host" }; render(); break;
+    case "start-game": startOnlineGame(); break;
+    case "copy-code": if (peerRoom) { await navigator.clipboard.writeText(makeInviteUrl(peerRoom.roomCode, playerName)); toast("Invite link copied."); } break;
+    case "leave-game": peerRoom?.destroy(); peerRoom = null; gameState = null; localPlayerId = 0; spectatorMode = false; screen = "home"; render(); break;
+    case "leave-lobby": peerRoom?.destroy(); peerRoom = null; gameState = null; screen = "home"; spectatorMode = false; render(); break;
+    case "roll": perform("roll"); break;
+    case "toggle-fog": fogViewEnabled = !fogViewEnabled; revealedBefore = new Set(); render(); break;
+    case "mode-road": buildMode = buildMode === "road" ? null : "road"; render(); break;
+    case "mode-settlement": buildMode = buildMode === "settlement" ? null : "settlement"; render(); break;
+    case "mode-city": buildMode = buildMode === "city" ? null : "city"; render(); break;
+    case "buy-development": perform("buy_development"); break;
+    case "end-turn": perform("end_turn"); buildMode = null; break;
+    case "pass-between-build": perform("pass_between_build"); buildMode = null; break;
+    case "toggle-chat": chatTeamOnly = !chatTeamOnly; render(); break;
+    case "open-trade": if (myTurn() && gameState?.dice !== null) { modal = { type: "trade" }; render(); } break;
+    case "open-bank": if (myTurn() && gameState?.dice !== null) { modal = { type: "bank" }; render(); } break;
+    case "open-cards": modal = { type: "cards" }; render(); break;
+    case "play-card": {
+      const card = button.dataset.card;
+      if (card === "monopoly" || card === "year_of_plenty") modal = { type: "card-pick", card, picks: [] };
+      else { perform("play_development", { card }); modal = null; }
+      render(); break;
+    }
+    case "confirm-card": perform("play_development", { card: modal.card, resource: button.dataset.resource }); modal = null; render(); break;
+    case "pick-plenty": modal.picks.push(button.dataset.resource); if (modal.picks.length > 2) modal.picks.shift(); render(); break;
+    case "confirm-plenty": if (modal.picks.length === 2) { perform("play_development", { card: "year_of_plenty", resources: modal.picks }); modal = null; render(); } break;
+    case "accept-trade": perform("respond_trade", { offerId: Number(button.dataset.offer), accept: true }); modal = null; render(); break;
+    case "decline-trade": perform("respond_trade", { offerId: Number(button.dataset.offer), accept: false }); modal = null; render(); break;
+    case "close-modal": if (event.target === button || button.classList.contains("modal-close")) { modal = null; render(); } break;
+    case "why-build": modal = { type: "why" }; render(); break;
+    case "open-rules": modal = { type: "help" }; render(); break;
+    case "open-tutorial": modal = { type: "tutorial", step: 0 }; render(); break;
+    case "tutorial-prev": modal.step = Math.max(0, modal.step - 1); render(); break;
+    case "tutorial-next": if (modal.step >= 3) modal = null; else modal.step++; render(); break;
+    case "open-map": openEditor(); break;
+    case "open-bots": modal = { type: "bots", progress: null, results: null, running: false }; render(); break;
+    case "back-home": screen = "home"; render(); break;
+    case "save-map": {
+      editorMap.name = editorMap.name || "My island"; maps = [...maps.filter((map) => map.name !== editorMap.name), JSON.parse(JSON.stringify(editorMap))]; localStorage.setItem(MAPS_KEY, JSON.stringify(maps)); toast("Map saved in this browser."); render(); break;
+    }
+    case "share-map": {
+      const url = new URL(location.href); url.search = ""; url.searchParams.set("map", encodeMap(editorMap));
+      await navigator.clipboard.writeText(url.toString()); toast("Shareable map link copied."); break;
+    }
+    case "export-map": downloadText(`${(editorMap.name || "island").replace(/[^\w-]+/g,"-").toLowerCase()}.json`, JSON.stringify(editorMap, null, 2), "application/json"); break;
+    case "load-map": editorMap = JSON.parse(JSON.stringify(maps[Number(button.dataset.mapIndex)])); editorSelection = 0; render(); toast("Map loaded."); break;
+    case "save-game": saveGame(); break;
+    case "resume-save": {
+      try { await resumeSavedGame(); } catch (error) { toast(`Could not restore the saved game: ${error.message}`, "error"); }
+      break;
+    }
+    case "export-log": if (gameState) downloadText("island-table-replay.json", JSON.stringify({ version: 1, state: gameState, log: gameState.log }, null, 2), "application/json"); break;
+    case "open-cards": modal = { type: "cards" }; render(); break;
+    case "open-rules": modal = { type: "help" }; render(); break;
+  }
+});
+
+app.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  if (form.id === "join-form") { await joinRoom(form.elements.room.value, form.elements.spectator.checked); }
+  else if (form.id === "chat-form") {
+    const text = form.elements.message.value.trim(); if (text) perform("chat", { text, teamOnly: chatTeamOnly });
+    form.elements.message.value = "";
+  } else if (form.id === "trade-form") {
+    const values = formValues(form); perform("offer_trade", { targetId: Number(values.targetId), give: values.give, giveCount: Number(values.giveCount), get: values.get, getCount: Number(values.getCount) }); modal = null; render();
+  } else if (form.id === "bank-form") {
+    const values = formValues(form); perform("bank_trade", { give: values.give, amount: Number(values.amount), get: values.get }); modal = null; render();
+  } else if (form.id === "discard-form") {
+    const cards = Object.fromEntries(RESOURCES.map((resource) => [resource, Number(form.elements[resource].value)])); perform("discard", { cards }); modal = null; render();
+  } else if (form.id === "host-form") {
+    const values = formValues(form); setName(values.name); lobbySeats = Number(values.seats); modal = null; createOnlineRoom();
+  } else if (form.id === "bot-sim-form") {
+    const values = formValues(form); const settings = { games: Number(values.games), players: Number(values.players), difficulty: values.difficulty };
+    modal = { type: "bots", running: true, progress: { completed: 0, total: settings.games }, results: null }; render();
+    const results = await runBotSimulation({ ...settings, onProgress: (progress) => { if (modal?.type === "bots") { modal.progress = progress; render(); } } });
+    if (modal?.type === "bots") { modal.running = false; modal.progress = null; modal.results = results; render(); }
+  }
+});
+
+app.addEventListener("change", async (event) => {
+  if (event.target.id === "map-import" && event.target.files?.[0]) {
+    try { const parsed = JSON.parse(await event.target.files[0].text()); if (!Array.isArray(parsed.tiles)) throw new Error("This file has no map tiles."); editorMap = parsed; if (!editorMap.ports?.length) editorMap.ports = newEditorBoard().ports; editorSelection = 0; render(); toast("Map imported."); }
+    catch (error) { toast(`Could not import map: ${error.message}`, "error"); }
+  } else updateEditor(event);
+});
+
+app.addEventListener("input", (event) => {
+  if (event.target.id === "rule-search") { searchRules = event.target.value; const cursor = event.target.selectionStart; render(); const input = document.querySelector("#rule-search"); input?.focus(); input?.setSelectionRange(cursor, cursor); }
+});
+
+document.querySelector("#sound-toggle").addEventListener("click", (event) => {
+  soundOn = !soundOn; localStorage.setItem("catan-sound", String(soundOn)); event.currentTarget.classList.toggle("active", soundOn); toast(soundOn ? "Table sounds on." : "Table sounds off.");
+});
+document.querySelector("#color-toggle").addEventListener("click", () => { colorblind = !colorblind; localStorage.setItem("catan-colorblind", String(colorblind)); render(); toast(colorblind ? "Colorblind palette enabled." : "Standard player colors restored."); });
+document.querySelector("#profile-button").addEventListener("click", () => { const value = window.prompt("What name should the table use?", playerName); if (value !== null) { setName(value); render(); } });
+document.querySelector("#profile-button").textContent = playerName.slice(0,1).toUpperCase();
+
+function getLobbyForm() {
+  return `<div class="modal-backdrop" data-action="close-modal"><section class="modal-card" role="dialog" aria-modal="true"><button class="modal-close" data-action="close-modal">×</button><span class="panel-kicker">START A PRIVATE ROOM</span><h2>Bring your crew.</h2><form class="modal-form host-form" id="host-form"><label>Your name<input name="name" maxlength="24" value="${escapeHtml(playerName)}"/></label><label>Table size<select name="seats">${[2,3,4,5,6,7,8].map((n)=>`<option value="${n}" ${n===4?"selected":""}>${n} players</option>`).join("")}</select></label><button class="button primary" type="submit">Create invite-only room →</button></form><p class="modal-footnote">A room code and invite link appear as soon as the room opens.</p></section></div>`;
+}
+
+const originalRender = render;
+render = function() { originalRender(); if (modal?.type === "host") app.insertAdjacentHTML("beforeend", getLobbyForm()); };
+
+if (queryMap) { selectedMode = "custom"; editorMap = queryMap; }
+document.querySelector("#sound-toggle").classList.toggle("active", soundOn);
+render();

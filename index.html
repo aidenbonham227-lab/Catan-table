@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101c27" />
+    <meta name="description" content="A friendly, browser-based Catan table. Create a room, invite friends, and play." />
+    <title>CATAN TABLE — island nights</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./polish.css" />
+    <link rel="stylesheet" href="./accessibility.css" />
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#home" aria-label="Catan Table home">
+          <span class="brand-mark">C</span>
+          <span class="brand-copy"><strong>CATAN</strong><small>TABLE</small></span>
+        </a>
+        <div class="top-center"><span class="live-dot"></span><span id="table-status">A little island, a lot of possibility</span></div>
+        <div class="top-actions">
+          <button class="icon-btn" id="sound-toggle" aria-label="Toggle sound" title="Sound">♫</button>
+          <button class="icon-btn" id="color-toggle" aria-label="Toggle colorblind palette" title="Colorblind palette">◉</button>
+          <button class="avatar" id="profile-button" title="Your player name">?</button>
+        </div>
+      </header>
+
+      <main id="app" class="app-main"></main>
+
+      <footer class="footer"><span>Made for long evenings and lucky rolls.</span><span>Local-first · Invite-only rooms · <a href="./README.md">About this table</a></span></footer>
+    </div>
+    <div id="toast-region" class="toast-region" aria-live="polite"></div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

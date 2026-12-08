@@ -1,0 +1,45 @@
+const registry = new Map();
+
+export function registerRuleModule(module) {
+  if (!module?.id || registry.has(module.id)) throw new Error(`Rule module is missing an id or already registered: ${module?.id}`);
+  registry.set(module.id, module);
+}
+
+export function getRuleModules() {
+  return [...registry.values()];
+}
+
+export function createRuleSet(ids = ["core"], options = {}) {
+  const uniqueIds = [...new Set(["core", ...ids])];
+  const modules = uniqueIds.map((id) => {
+    const module = registry.get(id);
+    if (!module) throw new Error(`Unknown rules module: ${id}`);
+    for (const dependency of module.requires ?? []) if (!uniqueIds.includes(dependency)) throw new Error(`${module.name} requires ${registry.get(dependency)?.name ?? dependency}.`);
+    return module;
+  });
+  return {
+    ids: uniqueIds,
+    modules,
+    options,
+    initialize(state) { for (const module of modules) module.initialize?.(state, options); return state; },
+    runHook(name, context) { for (const module of modules) module.hooks?.[name]?.(context, options); },
+    isEnabled(id) { return uniqueIds.includes(id); },
+  };
+}
+
+registerRuleModule({ id: "core", name: "Core game", description: "Build, trade, and race to the target score.", implementation: "playable", features: ["5 resources", "ports", "robber", "development cards", "awards"] });
+registerRuleModule({ id: "seafarers", name: "Seafarers", description: "Ships, island boards, the pirate, and scenario goals.", implementation: "scaffold", features: ["ships", "gold fields", "islands", "pirate", "scenario goals"], initialize: (state) => { state.expansions.seafarers = { ships: [], pirate: null, discoveredIslands: [] }; } });
+registerRuleModule({ id: "cities_knights", name: "Cities & Knights", description: "Commodities, city improvements, knights, barbarians, and metropolises.", implementation: "scaffold", features: ["commodities", "knights", "city improvements", "barbarians", "progress cards", "metropolises"], initialize: (state) => { state.expansions.cities_knights = { barbarianStrength: 0, cityWalls: [], metropolises: {} }; } });
+registerRuleModule({ id: "traders_barbarians", name: "Traders & Barbarians", description: "Five modular scenario paths for trade, rivers, caravans, and events.", implementation: "scaffold", features: ["Fishermen of Catan", "Rivers of Catan", "The Caravans", "Barbarian Attack", "Traders & Barbarians"], initialize: (state, options) => { state.expansions.traders_barbarians = { scenario: options.tbScenario ?? "fishermen", eventDeck: [] }; } });
+registerRuleModule({ id: "explorers_pirates", name: "Explorers & Pirates", description: "Harbor settlers, crews, ships, and missions.", implementation: "scaffold", features: ["harbor settlers", "crews", "missions", "exploration"], initialize: (state) => { state.expansions.explorers_pirates = { missions: [], crews: {} }; } });
+registerRuleModule({ id: "teams", name: "Teams", description: "Alternating seats and shared team victory.", implementation: "playable-lite", features: ["2v2", "3v3", "4v4", "team seating", "shared win"], initialize: (state) => { state.players.forEach((player, index) => { player.team = index % 2; }); } });
+registerRuleModule({ id: "fog", name: "Hidden tiles", description: "Reveal map tiles as players explore and build.", implementation: "playable-lite", features: ["face-down tiles", "per-player reveal state", "reveal animation"], initialize: (state) => { state.fog = Object.fromEntries(state.players.map((player) => [player.id, []])); } });
+
+export const EXTENSION_GROUPS = [
+  { id: "seafarers", title: "Seafarers", tag: "EXPANSION" },
+  { id: "cities_knights", title: "Cities & Knights", tag: "EXPANSION" },
+  { id: "traders_barbarians", title: "Traders & Barbarians", tag: "5 SCENARIOS" },
+  { id: "explorers_pirates", title: "Explorers & Pirates", tag: "EXPANSION" },
+  { id: "teams", title: "Teams", tag: "2v2 · 3v3 · 4v4" },
+  { id: "fog", title: "Hidden tiles", tag: "HOUSE RULE" },
+];
