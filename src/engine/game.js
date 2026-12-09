@@ -1,5 +1,5 @@
-import { createBoard, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=1f90115";
-import { createRuleSet } from "./rules.js?v=1f90115";
+import { createBoard, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=f1f34a3";
+import { createRuleSet } from "./rules.js?v=f1f34a3";
 
 export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"];
 export const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
@@ -264,7 +264,7 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   const state = {
     version: 1, gameId: `${Date.now()}-${Math.random().toString(36).slice(2)}`, rngState, actionHistory: [], offerSequence: 1, players, board: createBoard({ customMap: customMap ?? (extensions.includes("seafarers") ? createSeafarersMap() : null), playerCount: players.length }), settings: options, extensions, expansions: {}, teams: teams || extensions.includes("teams"), fog: null,
     phase: "setup_settlement", setupIndex: 0, setupOrder: [...players.map((p) => p.id), ...players.map((p) => p.id).reverse()], turn: 0, round: 0, currentPlayer: players[0].id,
-    dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 12])), coinBank: 100, barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], pendingDefenseRewards: [], pendingProgressDiscards: [], pendingRollResolution: null, usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
+    dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 12])), coinBank: 100, barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], pendingDefenseRewards: [], pendingProgressDiscards: [], pendingRollResolution: null, pendingKnightDisplacement: null, usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
   };
   createRuleSet(extensions, options).initialize(state);
   initializeFishermen(state);
@@ -331,7 +331,38 @@ export function legalKnightVertices(state, playerId) {
   if (!player) return [];
   const occupied = new Set(state.players.flatMap((entry) => (entry.knights ?? []).map((knight) => knight.vertex)));
   return state.board.vertices.filter((vertex) => !structureAt(state, vertex.id) && !occupied.has(vertex.id)
-    && vertex.edges.some((edgeId) => player.roads.includes(edgeId) || (player.bridges ?? []).includes(edgeId))).map((vertex) => vertex.id);
+    && vertex.edges.some((edgeId) => knightRouteEdgeOwned(state, player, edgeId))).map((vertex) => vertex.id);
+}
+
+function knightRouteEdgeOwned(state, player, edgeId) {
+  return player.roads.includes(edgeId) || (player.bridges ?? []).includes(edgeId)
+    || (state.extensions.includes("seafarers") && (player.ships ?? []).some((ship) => ship.edge === edgeId));
+}
+
+function knightRouteReachableVertices(state, player, fromVertex) {
+  const reachable = new Set([fromVertex]); const queue = [fromVertex];
+  while (queue.length) {
+    const current = queue.shift();
+    const blocked = current !== fromVertex
+      && (state.players.some((entry) => entry.id !== player.id && entry.structures.some((building) => building.vertex === current))
+        || state.players.some((entry) => entry.id !== player.id && entry.knights.some((unit) => unit.vertex === current)));
+    if (blocked) continue;
+    for (const edgeId of state.board.vertices[current]?.edges ?? []) {
+      if (!knightRouteEdgeOwned(state, player, edgeId)) continue;
+      const edge = state.board.edges[edgeId]; const next = edge.a === current ? edge.b : edge.a;
+      if (reachable.has(next)) continue;
+      reachable.add(next); queue.push(next);
+    }
+  }
+  return [...reachable].filter((vertexId) => vertexId !== fromVertex
+    && state.board.vertices[vertexId]?.edges.some((edgeId) => knightRouteEdgeOwned(state, player, edgeId)));
+}
+
+export function legalKnightRelocations(state, playerId, fromVertex) {
+  const player = playerById(state, playerId);
+  if (!player || !state.extensions.includes("cities_knights")) return [];
+  return knightRouteReachableVertices(state, player, Number(fromVertex)).filter((vertexId) => !structureAt(state, vertexId)
+    && !state.players.some((entry) => entry.knights.some((unit) => unit.vertex === vertexId)));
 }
 
 export function legalKnightMoves(state, playerId, fromVertex = null) {
@@ -339,23 +370,14 @@ export function legalKnightMoves(state, playerId, fromVertex = null) {
   if (!player || !state.extensions.includes("cities_knights")) return [];
   const knights = player.knights.filter((knight) => knight.active && knight.activatedTurn < state.turn && knight.actedTurn !== state.turn && (fromVertex === null || knight.vertex === fromVertex));
   const output = [];
-  for (const knight of knights) {
-    const reachable = new Set([knight.vertex]); const queue = [knight.vertex];
-    while (queue.length) {
-      const current = queue.shift();
-      const blocked = current !== knight.vertex && (state.players.some((entry) => entry.structures.some((building) => building.vertex === current)) || state.players.some((entry) => entry.knights.some((unit) => unit.vertex === current)));
-      if (blocked) continue;
-      for (const edgeId of state.board.vertices[current]?.edges ?? []) {
-        if (!player.roads.includes(edgeId) && !(player.bridges ?? []).includes(edgeId)) continue;
-        const edge = state.board.edges[edgeId]; const next = edge.a === current ? edge.b : edge.a;
-        if (reachable.has(next)) continue;
-        reachable.add(next); queue.push(next);
-      }
+  for (const knight of knights) for (const vertexId of knightRouteReachableVertices(state, player, knight.vertex)) {
+    if (structureAt(state, vertexId)) continue;
+    const occupant = state.players.flatMap((entry) => entry.knights.filter((unit) => unit.vertex === vertexId).map((unit) => ({ playerId: entry.id, unit })))[0];
+    if (occupant) {
+      if (occupant.playerId !== playerId && knight.strength > occupant.unit.strength) output.push({ fromVertex: knight.vertex, toVertex: vertexId, displacedPlayerId: occupant.playerId });
+      continue;
     }
-    for (const vertexId of reachable) {
-      if (vertexId === knight.vertex || structureAt(state, vertexId) || state.players.some((entry) => entry.knights.some((unit) => unit.vertex === vertexId))) continue;
-      if (state.board.vertices[vertexId]?.edges.some((edgeId) => player.roads.includes(edgeId) || (player.bridges ?? []).includes(edgeId))) output.push({ fromVertex: knight.vertex, toVertex: vertexId });
-    }
+    output.push({ fromVertex: knight.vertex, toVertex: vertexId });
   }
   return output;
 }
@@ -381,8 +403,31 @@ export function legalRobberTiles(state) {
   return desert ? [desert.id] : candidates.map((tile) => tile.id);
 }
 
+export function legalRobberChaseTiles(state) {
+  return legalRobberTiles(state).filter((tileId) => state.board.tiles[tileId]?.number != null);
+}
+
 export function legalPirateTiles(state) {
   return state.board.tiles.filter((tile) => tile.terrain === "sea" && tile.id !== state.board.pirate).map((tile) => tile.id);
+}
+
+function legalKnightChaseVertices(state, playerId, tileId, terrain) {
+  const player = playerById(state, playerId);
+  const tile = state.board.tiles[tileId];
+  if (!player || !tile || !state.extensions.includes("cities_knights") || (terrain === "land" ? ["sea", "oasis"].includes(tile.terrain) : tile.terrain !== "sea")) return [];
+  return player.knights.filter((knight) => knight.active && knight.activatedTurn < state.turn && knight.actedTurn !== state.turn
+    && tile.vertices.includes(knight.vertex)).map((knight) => knight.vertex);
+}
+
+export function legalKnightRobberVertices(state, playerId) {
+  if (state.board.robber === null || state.board.robber === undefined) return [];
+  return legalKnightChaseVertices(state, playerId, state.board.robber, "land");
+}
+
+export function legalKnightPirateVertices(state, playerId) {
+  if (!state.extensions.includes("seafarers") || state.board.pirate === null || state.board.pirate === undefined) return [];
+  const tile = state.board.tiles[state.board.pirate];
+  return tile?.terrain === "sea" ? legalKnightChaseVertices(state, playerId, tile.id, "sea") : [];
 }
 
 export function legalRoads(state, playerId, setupVertex = null) {
@@ -1091,6 +1136,7 @@ export function reduceGame(state, action) {
   next.pendingDefenseRewards ??= [];
   next.pendingProgressDiscards ??= [];
   next.pendingRollResolution ??= null;
+  next.pendingKnightDisplacement ??= null;
   const playerId = action.playerId;
   const player = playerById(next, playerId);
   if (!player) throw new Error("That player is not at this table.");
@@ -1146,10 +1192,34 @@ export function reduceGame(state, action) {
       requireTurn(next, playerId);
       if (!next.extensions.includes("cities_knights") || next.phase !== "main" || next.dice === null) throw new Error("Move knights during your action phase after rolling.");
       const move = legalKnightMoves(next, playerId, Number(action.fromVertex)).find((entry) => entry.toVertex === Number(action.toVertex));
-      if (!move) throw new Error("An active knight can move along your unblocked road network to an open intersection once per turn.");
+      if (!move) throw new Error("An active knight can move along your unblocked road network to an empty intersection or displace a weaker opposing knight.");
       const knight = player.knights.find((entry) => entry.vertex === move.fromVertex);
       knight.vertex = move.toVertex; knight.active = false; knight.actedTurn = next.turn;
-      note(next, `${player.name} moved a knight; it is now inactive.`, "build");
+      const displacedOwner = move.displacedPlayerId === undefined ? null : playerById(next, move.displacedPlayerId);
+      const displaced = displacedOwner?.knights.find((entry) => entry.vertex === move.toVertex) ?? null;
+      if (move.displacedPlayerId !== undefined && (!displaced || displaced.strength >= knight.strength)) throw new Error("Only a stronger knight can displace an opponent's knight.");
+      if (displaced && displacedOwner) {
+        displacedOwner.knights.splice(displacedOwner.knights.indexOf(displaced), 1);
+        if (legalKnightRelocations(next, displacedOwner.id, move.toVertex).length) {
+          next.pendingKnightDisplacement = { playerId: displacedOwner.id, attackerId: playerId, fromVertex: move.toVertex, knight: structuredClone(displaced) };
+          next.currentPlayer = displacedOwner.id; next.phase = "knight_displace";
+          note(next, `${player.name} displaced ${displacedOwner.name}'s knight. ${displacedOwner.name} must move it along their own roads.`, "warning");
+        } else {
+          displacedOwner.pieces.knights++;
+          note(next, `${player.name} displaced ${displacedOwner.name}'s knight; it had no legal destination and returned to supply.`, "warning");
+        }
+      } else note(next, `${player.name} moved a knight; it is now inactive.`, "build");
+      updateAwards(next); checkVictory(next); break;
+    }
+    case "relocate_displaced_knight": {
+      const pending = next.pendingKnightDisplacement;
+      if (next.phase !== "knight_displace" || pending?.playerId !== playerId) throw new Error("You do not have a displaced knight to move.");
+      const toVertex = Number(action.toVertex);
+      if (!legalKnightRelocations(next, playerId, pending.fromVertex).includes(toVertex)) throw new Error("Move the displaced knight to an empty intersection connected to your road network.");
+      const owner = playerById(next, playerId);
+      owner.knights.push({ ...pending.knight, vertex: toVertex });
+      next.pendingKnightDisplacement = null; next.phase = "main"; next.currentPlayer = pending.attackerId;
+      note(next, `${owner.name} relocated their displaced knight; its status did not change.`, "build");
       updateAwards(next); checkVictory(next); break;
     }
     case "promote_knight": {
@@ -1270,7 +1340,7 @@ export function reduceGame(state, action) {
     }
     case "move_robber": {
       if (next.phase !== "move_robber" || next.robberOwner !== playerId) throw new Error("Move the robber after the discards are complete.");
-      const legalTiles = legalRobberTiles(next);
+      const legalTiles = next.robberMovement === "knight_chase" ? legalRobberChaseTiles(next) : legalRobberTiles(next);
       if (!legalTiles.includes(Number(action.tileId))) throw new Error(next.settings.friendlyRobber ? "The friendly robber cannot block a player with 2 or fewer visible points." : "Choose a different hex for the robber.");
       if (Number(action.tileId) === next.board.robber && !(next.settings.friendlyRobber && legalTiles.length === 1)) throw new Error("Move the robber to a different hex.");
       next.board.robber = Number(action.tileId);
@@ -1282,9 +1352,33 @@ export function reduceGame(state, action) {
       else { finishRobberMove(next, playerId); note(next, `${player.name} moved the robber.`, "system"); }
       break;
     }
+    case "chase_robber": {
+      requireTurn(next, playerId);
+      if (!next.extensions.includes("cities_knights") || !["main", "paired_action"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Chase the robber during your action phase after rolling.");
+      const vertexId = Number(action.vertexId);
+      if (!legalKnightRobberVertices(next, playerId).includes(vertexId)) throw new Error("Choose one of your active knights beside the robber.");
+      const knight = player.knights.find((entry) => entry.vertex === vertexId);
+      knight.active = false; knight.actedTurn = next.turn;
+      next.robberOwner = playerId; next.robberMovement = "knight_chase"; next.returnPhase = next.phase; next.returnDice = next.dice;
+      next.phase = "move_robber"; next.dice = 7;
+      note(next, `${player.name} used an active knight to chase away the robber. Move it to a numbered hex.`, "warning");
+      break;
+    }
+    case "chase_pirate": {
+      requireTurn(next, playerId);
+      if (!next.extensions.includes("cities_knights") || !next.extensions.includes("seafarers") || !["main", "paired_action"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Chase the pirate during your action phase after rolling.");
+      const vertexId = Number(action.vertexId);
+      if (!legalKnightPirateVertices(next, playerId).includes(vertexId)) throw new Error("Choose one of your active knights beside the pirate.");
+      const knight = player.knights.find((entry) => entry.vertex === vertexId);
+      knight.active = false; knight.actedTurn = next.turn;
+      next.robberOwner = playerId; next.robberMovement = "knight_pirate"; next.returnPhase = next.phase; next.returnDice = next.dice;
+      next.phase = "move_robber"; next.dice = 7;
+      note(next, `${player.name} used an active knight to chase away the pirate. Move it to a sea hex.`, "warning");
+      break;
+    }
     case "move_pirate": {
       if (!next.extensions.includes("seafarers") || next.phase !== "move_robber" || next.robberOwner !== playerId) throw new Error("Move the pirate after the discards are complete.");
-      if (next.robberMovement !== "roll") throw new Error("A Knight card moves the robber, not the pirate.");
+      if (!(["roll", "knight_pirate"].includes(next.robberMovement))) throw new Error("This action can move the robber, not the pirate.");
       if (!legalPirateTiles(next).includes(Number(action.tileId))) throw new Error("Choose an open sea hex for the pirate.");
       next.board.pirate = Number(action.tileId);
       const tile = next.board.tiles[next.board.pirate];

@@ -1,4 +1,4 @@
-import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalRobberTiles, legalPirateTiles, legalCamelPaths, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=1f90115";
+import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=f1f34a3";
 
 function cardTotal(player) { return [...RESOURCES, ...COMMODITIES].reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
 function cardCount(player, type) { return RESOURCES.includes(type) ? player.resources[type] : type === "coins" ? player.coins ?? 0 : player.commodities?.[type] ?? 0; }
@@ -235,6 +235,11 @@ export function chooseBotAction(state, playerId) {
   const player = state.players.find((entry) => entry.id === playerId);
   if (!player?.bot || state.gameOver) return null;
 
+  if (state.phase === "knight_displace" && state.pendingKnightDisplacement?.playerId === playerId) {
+    const destinations = legalKnightRelocations(state, playerId, state.pendingKnightDisplacement.fromVertex);
+    return destinations.length ? { type: "relocate_displaced_knight", playerId, toVertex: destinations[0] } : null;
+  }
+
   const offerAction = incomingOfferAction(state, player);
   if (offerAction) return { ...offerAction, playerId };
 
@@ -277,6 +282,10 @@ export function chooseBotAction(state, playerId) {
     const card = [...player.progressCards].sort((a, b) => Number(a.name === "printing" || a.name === "constitution") - Number(b.name === "printing" || b.name === "constitution"))[0];
     return card ? { type: "discard_progress", playerId, cardName: card.name } : { type: "end_turn", playerId };
   }
+  if (state.phase === "move_robber" && state.robberOwner === playerId && state.robberMovement === "knight_pirate") {
+    const choices = legalPirateTiles(state);
+    return choices.length ? { type: "move_pirate", playerId, tileId: choices[0] } : null;
+  }
   if (state.phase === "gold_choice" && state.pendingGoldChoices[0]?.playerId === playerId) {
     const { count } = state.pendingGoldChoices[0];
     const goal = currentGoal(state, player);
@@ -291,7 +300,7 @@ export function chooseBotAction(state, playerId) {
   }
   if (state.phase === "move_robber" && state.robberOwner === playerId) {
     if (state.extensions.includes("seafarers") && state.robberMovement === "roll" && Math.random() < 0.4 && legalPirateTiles(state).length) return { type: "move_pirate", playerId, tileId: legalPirateTiles(state)[0] };
-    const legalTiles = new Set(legalRobberTiles(state));
+    const legalTiles = new Set(state.robberMovement === "knight_chase" ? legalRobberChaseTiles(state) : legalRobberTiles(state));
     const options = state.board.tiles.filter((tile) => legalTiles.has(tile.id)).map((tile) => {
       const victims = [...new Set(tile.vertices.map((vertexId) => state.players.find((p) => p.structures.some((building) => building.vertex === vertexId))?.id).filter((id) => id !== undefined && id !== playerId))];
       const leadingVictims = victims.reduce((sum, id) => sum + (state.players[id]?.points >= player.points ? 1 : 0), 0);
@@ -318,6 +327,13 @@ export function chooseBotAction(state, playerId) {
     const wool = player.resources.sheep > 1 ? 1 : 0;
     const grain = !wool && player.resources.wheat > 1 ? 1 : 0;
     return { type: "submit_caravan_vote", playerId, edgeId: chosen.edgeId, wool, grain };
+  }
+
+  if (state.currentPlayer === playerId && (state.phase === "paired_action" || (state.phase === "main" && state.dice !== null))) {
+    const robberKnight = legalKnightRobberVertices(state, playerId)[0];
+    if (robberKnight !== undefined && legalRobberTiles(state).length) return { type: "chase_robber", playerId, vertexId: robberKnight };
+    const pirateKnight = legalKnightPirateVertices(state, playerId)[0];
+    if (pirateKnight !== undefined && legalPirateTiles(state).length) return { type: "chase_pirate", playerId, vertexId: pirateKnight };
   }
 
   if (state.phase === "between_build" && state.currentPlayer === playerId) {
