@@ -1,10 +1,10 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261209c";
-import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261209c";
-import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261209c";
-import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261209c";
-import { chooseBotAction } from "./engine/bots.js?v=20261209c";
-import { runBotSimulation } from "./engine/simulation.js?v=20261209c";
-import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261209c";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261209e";
+import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261209e";
+import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261209e";
+import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261209e";
+import { chooseBotAction } from "./engine/bots.js?v=20261209e";
+import { runBotSimulation } from "./engine/simulation.js?v=20261209e";
+import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261209e";
 
 const app = document.querySelector("#app");
 const statusEl = document.querySelector("#table-status");
@@ -126,6 +126,10 @@ function toast(text, tone = "") {
 function setName(value) { playerName = value.trim().slice(0, 24) || "You"; localStorage.setItem(NAME_KEY, playerName); const avatar = document.querySelector("#profile-button"); if (avatar) avatar.textContent = playerName.slice(0,1).toUpperCase(); }
 function cssColor(playerId) { return gameState?.players?.[playerId]?.color || "#c9a25e"; }
 function myPlayer() { return gameState?.players?.find((player) => player.id === localPlayerId); }
+function goldChoiceAvailableCount(state, pending = state?.pendingGoldChoices?.[0]) {
+  const inBank = RESOURCES.reduce((sum, resource) => sum + Math.max(0, state?.bank?.[resource] ?? 0), 0);
+  return Math.min(pending?.count ?? 0, inBank);
+}
 function myTurn() { return !!gameState && gameState.currentPlayer === localPlayerId; }
 function isHost() { return !peerRoom || peerRoom.isHost; }
 function currentExtensions() { return [...selectedExtensions].filter((id) => id !== "core").concat("core"); }
@@ -514,7 +518,7 @@ function renderGame() {
   const fishermen = gameState.extensions.includes("traders_barbarians") && gameState.expansions.traders_barbarians?.scenario === "fishermen";
   const canKnight = citiesKnights && player && player.pieces.knights > 0 && canPay(player, "knight") && legalKnightVertices(gameState, localPlayerId).length > 0;
   const inactiveKnights = player?.knights?.filter((knight) => !knight.active) ?? [];
-  const canActivateKnight = citiesKnights && inactiveKnights.length > 0 && canPay(player, "activate_knight");
+  const canActivateKnight = citiesKnights && gameState.phase !== "between_build" && inactiveKnights.length > 0 && canPay(player, "activate_knight");
   const movableKnights = citiesKnights && player ? legalKnightMoves(gameState, localPlayerId) : [];
   const knightActionWindow = active && (pairedAction || (gameState.phase === "main" && hasRolled));
   const canChaseRobber = citiesKnights && knightActionWindow && legalKnightRobberVertices(gameState, localPlayerId).length > 0 && legalRobberChaseTiles(gameState).length > 0;
@@ -621,8 +625,13 @@ function renderModal() {
   } else if (modal.type === "gold-choice") {
     const pending = gameState.pendingGoldChoices[0];
     title = pending?.kind === "aqueduct" ? "Aqueduct resource." : "Choose your gold."; kicker = pending?.kind === "aqueduct" ? "SCIENCE IMPROVEMENT" : "GOLD FIELDS";
-    const count = pending?.count ?? 1;
-    body = `<p class="modal-copy">${pending?.kind === "aqueduct" ? "Science level 3 lets you take one resource because no hex produced resources for you." : `Take ${count} resource card${count === 1 ? "" : "s"} from the bank. You may choose the same resource twice if it has cards left.`}</p><div class="resource-choice">${RESOURCES.map((resource) => `<button data-action="pick-gold" data-resource="${resource}" ${gameState.bank[resource] < 1 || modal.picks.length >= count ? "disabled" : ""}>${RESOURCE_GLYPHS[resource]} ${RESOURCE_LABELS[resource]} <small>${modal.picks.filter((picked) => picked === resource).length}</small></button>`).join("")}</div><div class="plenty-actions"><span>${modal.picks.length}/${count} selected</span><button class="button primary" data-action="confirm-gold" ${modal.picks.length === count ? "" : "disabled"}>Take cards →</button></div>`;
+    const requested = pending?.count ?? 1;
+    const count = goldChoiceAvailableCount(gameState, pending);
+    const shortage = count < requested;
+    const instruction = pending?.kind === "aqueduct"
+      ? "Science level 3 lets you take one resource when you received no cards during production."
+      : `Choose ${requested} resource card${requested === 1 ? "" : "s"} from the bank. You may choose the same resource twice if it has cards left.`;
+    body = `<p class="modal-copy">${instruction}${shortage ? ` The bank has only ${count} card${count === 1 ? "" : "s"} available, so take what remains.` : ""}</p><div class="resource-choice">${RESOURCES.map((resource) => `<button data-action="pick-gold" data-resource="${resource}" ${gameState.bank[resource] < 1 || modal.picks.length >= count ? "disabled" : ""}>${RESOURCE_GLYPHS[resource]} ${RESOURCE_LABELS[resource]} <small>${modal.picks.filter((picked) => picked === resource).length}</small></button>`).join("")}</div><div class="plenty-actions"><span>${modal.picks.length}/${count} available</span><button class="button primary" data-action="confirm-gold" ${modal.picks.length === count ? "" : "disabled"}>${count ? "Take cards →" : "Continue →"}</button></div>`;
   } else if (modal.type === "cards") {
     title = "A little something up your sleeve."; kicker = "DEVELOPMENT CARDS";
     const cards = myPlayer()?.development ?? [];
@@ -657,11 +666,16 @@ function renderModal() {
       ["Setup", citiesKnights
         ? "Round one: each player places a settlement and road. In reverse order, round two gives each player a city and road instead of a second settlement. Take one resource for each productive hex adjacent to that starting city."
         : "Players place two settlements and two connecting roads. The second settlement gives one starting resource for every adjacent productive hex."],
-      ["The roll", "On your turn, roll two dice. Every settlement touching a matching number receives one resource; a city receives two. A 7 makes large hands discard half, then moves the robber."],
+      ["The roll", citiesKnights
+        ? "Roll the two production dice and the event die. Resolve the event first. Settlements collect one resource; cities collect the resource and commodity shown for each producing terrain. A 7 skips production and makes large hands discard half. The robber becomes active after the first barbarian attack."
+        : "On your turn, roll two dice. Every settlement touching a matching number receives one resource; a city receives two. A 7 makes large hands discard half, then moves the robber."],
+      ["Resource shortages", "If the bank cannot supply everyone who is due a resource, no one receives that resource this roll. If only one player is due that resource, they take as many of the remaining cards as the bank has."],
       ["Build", "Roads need lumber and brick. Settlements need one of each basic resource and must stay two intersections apart. Cities upgrade your settlements."],
       ["Ports", "A settlement or city at the end of a port edge gives a better bank trade ratio. Resource ports trade that resource at 2:1; general ports at 3:1."],
       ["Awards & cards", "The longest connected road (5+) and largest army (3+ Knight cards played) are each worth two points. You may play one non-Victory-Point development card per turn, either before rolling or during your action phase, but not the turn you bought it. Development cards include Knights, progress actions, and hidden victory points."],
-      ["Robber", "After a 7 and the required discards, move the robber, choose one adjacent opponent with a building, then take one random resource card from their hand. If no adjacent opponent has cards, no one is robbed."],
+      ["Robber", citiesKnights
+        ? "After the robber has entered play following the first barbarian attack, a 7 and any required discards let the active player move it and take one random resource or commodity card from one adjacent opponent. Before the first attack, the robber is inactive."
+        : "After a 7 and the required discards, move the robber, choose one adjacent opponent with a building, then take one random resource card from their hand. If no adjacent opponent has cards, no one is robbed."],
       ["Win", `Reach ${gameState?.settings.target ?? 10} victory points on your turn to win. In team mode, players share a victory.`],
       ["Friendly robber", "When enabled, the robber cannot be moved next to a settlement owned by a player with 2 or fewer visible points. If no legal hex remains, the robber moves to the desert; only a player with more than 2 visible points can be robbed."],
       ["Balanced dice", "Draw from a 36-roll deck containing the normal two-dice probabilities, then reshuffle after the deck runs out."],
@@ -1144,13 +1158,13 @@ app.addEventListener("click", async (event) => {
     case "confirm-plenty": if (modal.picks.length === 2) { perform("play_development", { card: "year_of_plenty", resources: modal.picks }); modal = null; render(); } break;
     case "pick-gold": {
       const resource = button.dataset.resource;
-      const need = gameState.pendingGoldChoices[0]?.count ?? 1;
+      const need = goldChoiceAvailableCount(gameState);
       const alreadyPicked = modal.picks.filter((entry) => entry === resource).length;
       if (modal.picks.length < need && alreadyPicked < gameState.bank[resource]) modal.picks.push(resource);
       render(); break;
     }
     case "confirm-gold": {
-      if (modal.picks.length === (gameState.pendingGoldChoices[0]?.count ?? 0)) perform("choose_gold", { resources: modal.picks });
+      if (modal.picks.length === goldChoiceAvailableCount(gameState)) perform("choose_gold", { resources: modal.picks });
       modal = null; render(); break;
     }
     case "accept-trade": perform("respond_trade", { offerId: Number(button.dataset.offer), accept: true }); modal = null; render(); break;

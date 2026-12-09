@@ -1,5 +1,5 @@
-import { createBoard, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261209c";
-import { createRuleSet } from "./rules.js?v=20261209c";
+import { createBoard, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261209e";
+import { createRuleSet } from "./rules.js?v=20261209e";
 
 export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"];
 export const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
@@ -268,7 +268,7 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   const state = {
     version: 1, gameId: `${Date.now()}-${Math.random().toString(36).slice(2)}`, rngState, actionHistory: [], offerSequence: 1, players, board, settings: options, extensions, expansions: {}, teams: teams || extensions.includes("teams"), fog: null,
     phase: "setup_settlement", setupIndex: 0, setupOrder: [...players.map((p) => p.id), ...players.map((p) => p.id).reverse()], turn: 0, round: 0, currentPlayer: players[0].id,
-    dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 12])), coinBank: 100, barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], pendingDefenseRewards: [], pendingProgressDiscards: [], pendingRollResolution: null, pendingKnightDisplacement: null, usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
+    dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, players.length > 6 ? 24 : players.length > 4 ? 18 : 12])), coinBank: 100, barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], pendingDefenseRewards: [], pendingProgressDiscards: [], pendingRollResolution: null, pendingKnightDisplacement: null, usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
   };
   createRuleSet(extensions, options).initialize(state);
   initializeFishermen(state);
@@ -555,6 +555,11 @@ function roadLength(state, player) {
   return best;
 }
 
+export function longestTradeRoute(state, playerId) {
+  const player = playerById(state, playerId);
+  return player ? roadLength(state, player) : 0;
+}
+
 function updateAwards(state) {
   const roads = state.players.map((player) => ({ id: player.id, value: roadLength(state, player) })).sort((a, b) => b.value - a.value);
   const roadHolder = state.awardHolders.road;
@@ -585,9 +590,10 @@ function portRatio(state, player, resource) {
 function production(state, total) {
   const yielded = Object.fromEntries(state.players.map((player) => [player.id, blankResources()]));
   const commodities = Object.fromEntries(state.players.map((player) => [player.id, blankCommodities()]));
+  const received = Object.fromEntries(state.players.map((player) => [player.id, { resources: blankResources(), commodities: blankCommodities() }]));
   const goldChoices = Object.fromEntries(state.players.map((player) => [player.id, 0]));
   const fishChoices = Object.fromEntries(state.players.map((player) => [player.id, 0]));
-  const shortages = new Set();
+  const shortages = [];
   for (const tile of state.board.tiles) {
     if (isFishermen(state) && tile.terrain === "lake" && tile.fishNumbers?.includes(total) && tile.id !== state.board.robber) {
       for (const vertexId of tile.vertices) { const building = structureAt(state, vertexId); if (building) fishChoices[building.playerId] += building.kind === "city" ? 2 : 1; }
@@ -620,21 +626,39 @@ function production(state, total) {
   for (const resource of Object.keys(blankResources())) {
     const wanted = Object.values(yielded).reduce((sum, wallet) => sum + wallet[resource], 0);
     const available = state.bank[resource] ?? 19;
-    if (wanted > available) { shortages.add(resource); continue; }
-    for (const player of state.players) player.resources[resource] += yielded[player.id][resource];
+    if (wanted > available) {
+      const entitled = state.players.filter((player) => yielded[player.id][resource] > 0);
+      if (entitled.length !== 1) {
+        shortages.push(`no ${resource} cards were paid because multiple players were due`);
+        continue;
+      }
+      const player = entitled[0];
+      const paid = Math.min(yielded[player.id][resource], available);
+      player.resources[resource] += paid;
+      received[player.id].resources[resource] += paid;
+      state.bank[resource] = available - paid;
+      shortages.push(`${player.name} received ${paid} of ${yielded[player.id][resource]} due ${resource}`);
+      continue;
+    }
+    for (const player of state.players) {
+      player.resources[resource] += yielded[player.id][resource];
+      received[player.id].resources[resource] += yielded[player.id][resource];
+    }
     state.bank[resource] = available - wanted;
   }
   for (const commodity of COMMODITIES) for (const player of state.players) {
     const requested = commodities[player.id][commodity];
     const paid = Math.min(requested, state.commodityBank[commodity] ?? 0);
     player.commodities[commodity] += paid;
+    received[player.id].commodities[commodity] += paid;
     state.commodityBank[commodity] = Math.max(0, (state.commodityBank[commodity] ?? 0) - paid);
   }
-  const summary = state.players.filter((player) => Object.values(yielded[player.id]).some(Boolean)).map((player) => {
-    const cards = Object.entries(yielded[player.id]).filter(([, count]) => count).map(([resource, count]) => `${count} ${resource}`).join(", ");
+  const receivedAny = (player) => [...Object.values(received[player.id].resources), ...Object.values(received[player.id].commodities)].some(Boolean);
+  const summary = state.players.filter(receivedAny).map((player) => {
+    const cards = [...Object.entries(received[player.id].resources), ...Object.entries(received[player.id].commodities)].filter(([, count]) => count).map(([type, count]) => `${count} ${type}`).join(", ");
     return `${player.name} +${cards}`;
   });
-  note(state, summary.length ? `Rolled ${total}: ${summary.join(" · ")}.` : `Rolled ${total}: no resources produced.`, "system");
+  note(state, summary.length ? `Rolled ${total}: ${summary.join(" · ")}.` : `Rolled ${total}: no resources or commodities received.`, "system");
   if (isFishermen(state)) {
     const activeIndex = state.players.findIndex((entry) => entry.id === state.currentPlayer);
     const fishOrder = [...state.players.slice(activeIndex), ...state.players.slice(0, activeIndex)];
@@ -646,11 +670,16 @@ function production(state, total) {
     }
     if (fishSummary.length) note(state, `Fishing produced ${fishSummary.length} token${fishSummary.length === 1 ? "" : "s"} for ${[...new Set(fishSummary)].join(", ")}.`, "trade");
   }
-  if (shortages.size) note(state, `The bank ran short on ${[...shortages].join(" and ")}; nobody received those cards.`, "warning");
-  state.pendingGoldChoices = state.players.filter((player) => goldChoices[player.id] > 0).map((player) => ({ playerId: player.id, count: goldChoices[player.id], kind: "gold" }));
+  if (shortages.length) note(state, `Bank shortage: ${shortages.join("; ")}.`, "warning");
+  state.pendingGoldChoices = state.players.filter((player) => goldChoices[player.id] > 0).map((player) => ({
+    playerId: player.id,
+    count: goldChoices[player.id],
+    kind: "gold",
+    aqueductIfNoCard: total !== 7 && (player.progressTracks.science ?? 0) >= 3 && !receivedAny(player),
+  }));
   if (state.extensions.includes("cities_knights") && total !== 7) {
     for (const player of state.players) {
-      if ((player.progressTracks.science ?? 0) >= 3 && !Object.values(yielded[player.id]).some(Boolean) && goldChoices[player.id] === 0) state.pendingGoldChoices.push({ playerId: player.id, count: 1, kind: "aqueduct" });
+      if ((player.progressTracks.science ?? 0) >= 3 && !receivedAny(player) && goldChoices[player.id] === 0) state.pendingGoldChoices.push({ playerId: player.id, count: 1, kind: "aqueduct" });
     }
   }
   if (state.pendingGoldChoices.length) { state.phase = "gold_choice"; note(state, "Choose any resource cards earned by gold fields or the Aqueduct ability.", "system"); }
@@ -1115,7 +1144,12 @@ function discardCards(state, player, selection) {
     const count = Math.floor(total / 2);
     const sum = Object.values(selection).reduce((a, b) => a + Number(b || 0), 0);
     if (sum !== count || Object.entries(selection).some(([resource, n]) => !CARD_TYPES.includes(resource) || !Number.isInteger(Number(n)) || Number(n) < 0 || Number(n) > (RESOURCES.includes(resource) ? player.resources[resource] : player.commodities[resource]))) throw new Error(`Discard exactly ${count} cards.`);
-    for (const [resource, n] of Object.entries(selection)) removeCards(player, resource, Number(n || 0));
+    for (const [resource, n] of Object.entries(selection)) {
+      const returned = Number(n || 0);
+      removeCards(player, resource, returned);
+      if (RESOURCES.includes(resource)) state.bank[resource] = (state.bank[resource] ?? 0) + returned;
+      else state.commodityBank[resource] = (state.commodityBank[resource] ?? 0) + returned;
+    }
     state.pendingDiscards = state.pendingDiscards.filter((entry) => entry.playerId !== player.id);
     note(state, `${player.name} discarded ${count} cards.`, "system");
   }
@@ -1166,7 +1200,8 @@ export function reduceGame(state, action) {
     case "build_knight": {
       requireTurn(next, playerId);
       if (!next.extensions.includes("cities_knights")) throw new Error("Knights are part of Cities & Knights.");
-      if (!["main", "paired_action"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Roll before building a knight.");
+      if (!["main", "paired_action", "between_build"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Roll before building a knight.");
+      if (next.phase === "between_build" && next.betweenBuildUsed.includes(playerId)) throw new Error("You already built or passed in this between-turn phase.");
       player.knights ??= [];
       player.pieces.knights ??= 6;
       if (player.pieces.knights <= 0) throw new Error("You have no knight pieces left in your supply.");
@@ -1177,6 +1212,9 @@ export function reduceGame(state, action) {
       player.knights.push({ vertex: action.vertexId, strength: 1, active: false, builtTurn: next.turn, activatedTurn: null });
       player.pieces.knights--;
       note(next, `${player.name} built an inactive basic knight.`, "build");
+      updateAwards(next);
+      if (next.phase === "between_build" && next.betweenBuildMode === "single") advanceBetweenBuild(next, playerId);
+      checkVictory(next);
       break;
     }
     case "activate_knight": {
@@ -1334,11 +1372,14 @@ export function reduceGame(state, action) {
       if (next.phase !== "gold_choice" || !pending || pending.playerId !== playerId) throw new Error("Wait for your gold-field choice.");
       const picks = action.resources ?? [];
       const requested = Object.fromEntries(RESOURCES.map((resource) => [resource, picks.filter((entry) => entry === resource).length]));
-      if (picks.length !== pending.count || picks.some((resource) => !RESOURCES.includes(resource))) throw new Error(`Choose exactly ${pending.count} resource card${pending.count === 1 ? "" : "s"}.`);
+      const availableCount = Math.min(pending.count, RESOURCES.reduce((sum, resource) => sum + Math.max(0, next.bank[resource] ?? 0), 0));
+      if (picks.length !== availableCount || picks.some((resource) => !RESOURCES.includes(resource))) throw new Error(`Choose ${availableCount} resource card${availableCount === 1 ? "" : "s"}; that is all the bank can supply.`);
       if (Object.entries(requested).some(([resource, count]) => count > (next.bank[resource] ?? 0))) throw new Error("The bank does not have enough of one of those resources.");
       for (const [resource, count] of Object.entries(requested)) { player.resources[resource] += count; next.bank[resource] -= count; }
       next.pendingGoldChoices.shift();
-      note(next, `${player.name} chose ${picks.join(" and ")} from the gold fields.`, "trade");
+      if (pending.kind === "gold" && pending.aqueductIfNoCard && picks.length === 0) next.pendingGoldChoices.push({ playerId, count: 1, kind: "aqueduct" });
+      if (picks.length) note(next, `${player.name} chose ${picks.join(" and ")} from the gold fields.`, "trade");
+      else note(next, `${player.name} could not take a resource because the bank was empty.`, "warning");
       if (!next.pendingGoldChoices.length) next.phase = "main";
       break;
     }

@@ -1,4 +1,4 @@
-import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261209c";
+import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261209e";
 
 function cardTotal(player) { return [...RESOURCES, ...COMMODITIES].reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
 function cardCount(player, type) { return RESOURCES.includes(type) ? player.resources[type] : type === "coins" ? player.coins ?? 0 : player.commodities?.[type] ?? 0; }
@@ -93,6 +93,29 @@ function bankTradeForGoal(state, player, goal) {
   return null;
 }
 
+function routeExtensionContext(state, player) {
+  const before = longestTradeRoute(state, player.id);
+  const target = Number(state.settings.target ?? 10);
+  if (before < 3 && player.points < target - 3) return null;
+  const rivalLength = Math.max(0, ...state.players.filter((entry) => entry.id !== player.id).map((entry) => longestTradeRoute(state, entry.id)));
+  return { before, claimTarget: Math.max(5, rivalLength + 1) };
+}
+
+function routeExtensionCandidate(state, player, action, context) {
+  const projected = structuredClone(state);
+  const projectedPlayer = projected.players.find((entry) => entry.id === player.id);
+  if (action.type === "build_road") projectedPlayer.roads.push(action.edgeId);
+  else if (action.type === "build_ship") projectedPlayer.ships.push({ edge: action.edgeId, builtTurn: projected.turn });
+  else if (action.type === "move_ship") {
+    const ship = projectedPlayer.ships.find((entry) => entry.edge === action.fromEdge);
+    if (!ship) return null;
+    ship.edge = action.toEdge;
+  }
+  const after = longestTradeRoute(projected, player.id);
+  if (after <= context.before || after < context.claimTarget - 1) return null;
+  return { ...action, score: after >= context.claimTarget ? 15 + Math.min(2, after - context.before) : 3 + Math.min(1, after - context.before) };
+}
+
 function playerTradeForGoal(state, player, goal) {
   if (!goal || state.offers.some((offer) => offer.from === player.id) || player.lastTradeOfferTurn === state.turn) return null;
   const get = Object.entries(goal.cost).filter(([resource, count]) => player.resources[resource] < count)
@@ -143,7 +166,10 @@ function availableBuilds(state, player) {
     const bridge = legalBridges(state, player.id)[0];
     if (bridge !== undefined) candidates.push({ type: "build_bridge", edgeId: bridge, score: 8.5 });
   }
-  if (canPay(player, "development") && state.devDeck.length) candidates.push({ type: "buy_development", score: player.difficulty === "hard" ? 7 : 4 });
+  if (canPay(player, "development") && state.devDeck.length) {
+    const nearVictory = player.points >= Number(state.settings.target ?? 10) - 3;
+    candidates.push({ type: "buy_development", score: (player.difficulty === "hard" ? 7 : player.difficulty === "easy" ? 3 : 4) + (nearVictory ? 4 : 0) });
+  }
   if (state.extensions.includes("cities_knights")) {
     const basicOnBoard = player.knights.filter((knight) => knight.strength === 1).length;
     if (player.pieces.knights > 0 && basicOnBoard < 2 && canPay(player, "knight")) {
@@ -155,6 +181,13 @@ function availableBuilds(state, player) {
     if (player.structures.some((building) => building.kind === "city")) for (const [track, commodity] of [["science", "paper"], ["trade", "cloth"], ["politics", "coin"]]) {
       const level = player.progressTracks[track] ?? 0;
       if (level < 5 && player.commodities[commodity] >= level + 1 && (level < 3 || player.structures.some((building) => building.kind === "city" && !building.metropolis))) candidates.push({ type: "improve_city", track, score: 7 + level });
+    }
+  }
+  const routeContext = routeExtensionContext(state, player);
+  if (routeContext && player.pieces.roads < 15 && (canPay(player, "road") || state.freeRoads > 0)) {
+    for (const edgeId of legalRoads(state, player.id)) {
+      const extension = routeExtensionCandidate(state, player, { type: "build_road", edgeId }, routeContext);
+      if (extension) candidates.push(extension);
     }
   }
   if (state.extensions.includes("seafarers")) {
@@ -175,8 +208,16 @@ function availableBuilds(state, player) {
         candidates.push({ type: "build_ship", edgeId: best.edgeId, score: 10 + (best.landfall ? 5 : 0) - best.distance * 0.02 });
       }
     }
-    const moves = legalShipMoves(state, player.id);
-    if (moves.length) candidates.push({ ...moves[0], type: "move_ship", score: 5 });
+    if (routeContext && player.pieces.ships < 15 && (canPay(player, "ship") || state.freeRoads > 0)) {
+      for (const edgeId of legalShips(state, player.id)) {
+        const extension = routeExtensionCandidate(state, player, { type: "build_ship", edgeId }, routeContext);
+        if (extension) candidates.push(extension);
+      }
+    }
+    if (routeContext) for (const move of legalShipMoves(state, player.id)) {
+      const extension = routeExtensionCandidate(state, player, { ...move, type: "move_ship" }, routeContext);
+      if (extension) candidates.push(extension);
+    }
   }
   return candidates;
 }
@@ -337,7 +378,8 @@ export function chooseBotAction(state, playerId) {
   }
 
   if (state.phase === "between_build" && state.currentPlayer === playerId) {
-    const build = availableBuilds(state, player).filter((entry) => entry.type !== "buy_development").sort((a, b) => b.score - a.score)[0];
+    const buildable = new Set(["build_road", "build_bridge", "build_ship", "build_city", "build_settlement", "build_knight"]);
+    const build = availableBuilds(state, player).filter((entry) => buildable.has(entry.type)).sort((a, b) => b.score - a.score)[0];
     return build ? { ...build, playerId } : { type: "pass_between_build", playerId };
   }
   if (state.phase === "paired_action" && state.currentPlayer === playerId) {
