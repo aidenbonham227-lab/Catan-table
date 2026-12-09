@@ -1,4 +1,4 @@
-import { canPay, legalRoads, legalVertices, RESOURCES, RESOURCE_GLYPHS } from "./game.js";
+import { canPay, legalRoads, legalVertices, legalRobberTiles, RESOURCES, RESOURCE_GLYPHS } from "./game.js";
 
 function availableBuilds(state, player) {
   const candidates = [];
@@ -40,15 +40,24 @@ export function chooseBotAction(state, playerId) {
     return { type: "discard", playerId, cards };
   }
   if (state.phase === "move_robber" && state.robberOwner === playerId) {
-    const options = state.board.tiles.filter((tile) => tile.id !== state.board.robber).map((tile) => {
+    const legalTiles = new Set(legalRobberTiles(state));
+    const options = state.board.tiles.filter((tile) => legalTiles.has(tile.id)).map((tile) => {
       const victims = [...new Set(tile.vertices.map((vertexId) => state.players.find((p) => p.structures.some((building) => building.vertex === vertexId))?.id).filter((id) => id !== undefined && id !== playerId))];
       return { tile, victims, score: victims.length * 3 + (tile.number ? 6 - Math.abs(7 - tile.number) : 0) * -0.2 };
     }).sort((a, b) => b.score - a.score);
     return options[0] ? { type: "move_robber", playerId, tileId: options[0].tile.id } : null;
   }
+  if (state.phase === "steal" && state.robberOwner === playerId) {
+    const victim = state.pendingRobberVictims.map((id) => state.players.find((entry) => entry.id === id)).filter(Boolean).sort((a, b) => Object.values(b.resources).reduce((sum, n) => sum + n, 0) - Object.values(a.resources).reduce((sum, n) => sum + n, 0))[0];
+    return victim ? { type: "steal_resource", playerId, victimId: victim.id } : null;
+  }
   if (state.phase === "between_build" && state.currentPlayer === playerId) {
     const build = availableBuilds(state, player).filter((entry) => entry.type !== "buy_development").sort((a, b) => b.score - a.score)[0];
     return build ? { ...build, playerId } : { type: "pass_between_build", playerId };
+  }
+  if (state.phase === "paired_action" && state.currentPlayer === playerId) {
+    const build = availableBuilds(state, player).sort((a, b) => b.score - a.score)[0];
+    return build ? { ...build, playerId } : { type: "end_turn", playerId };
   }
   if (state.phase === "main" && state.currentPlayer === playerId) {
     if (state.dice === null) return { type: "roll", playerId };
