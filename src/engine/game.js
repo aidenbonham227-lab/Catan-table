@@ -69,16 +69,18 @@ function refillFishDeck(state) {
 function drawFishToken(state, player) {
   refillFishDeck(state);
   if (!state.fishDeck?.length) return null;
-  const token = state.fishDeck.splice(randomIndex(state, state.fishDeck.length), 1)[0];
+  const index = randomIndex(state, state.fishDeck.length);
+  const token = state.fishDeck.splice(index, 1)[0];
   if (token === "old_boot") {
     if (!state.players.some((entry) => entry.oldBoot)) { player.oldBoot = true; note(state, `${player.name} drew the Old Boot. Their victory target is one point higher until they pass it.`, "warning"); }
     else state.fishDiscard.push(token);
     return token;
   }
   if (player.fishTokens.length >= 7) {
-    const exchanged = player.fishTokens.shift(); player.fishTokens.push(token); state.fishDeck.push(exchanged);
-    note(state, `${player.name} exchanged a fish token while keeping their hand at seven.`, "system");
-  } else player.fishTokens.push(token);
+    state.fishDeck.splice(index, 0, token);
+    return null;
+  }
+  player.fishTokens.push(token);
   return token;
 }
 
@@ -394,9 +396,7 @@ function production(state, total) {
     const fishOrder = [...state.players.slice(activeIndex), ...state.players.slice(0, activeIndex)];
     const fishSummary = [];
     refillFishDeck(state);
-    const requestedFish = fishOrder.reduce((sum, player) => sum + fishChoices[player.id], 0);
-    if (requestedFish > state.fishDeck.length) note(state, "There were not enough fish tokens for everyone; no fish were drawn.", "system");
-    else for (const player of fishOrder) for (let count = 0; count < fishChoices[player.id]; count++) {
+    for (const player of fishOrder) for (let count = 0; count < fishChoices[player.id]; count++) {
       const token = drawFishToken(state, player); if (token === null) break;
       fishSummary.push(player.name);
     }
@@ -1175,7 +1175,7 @@ export function reduceGame(state, action) {
     }
     case "pass_old_boot": {
       requireTurn(next, playerId);
-      if (!isFishermen(next) || next.phase !== "main" || next.dice === null || !player.oldBoot) throw new Error("You may pass the Old Boot only during your rolled turn while you hold it.");
+      if (!isFishermen(next) || next.phase !== "main" || !player.oldBoot) throw new Error("You may pass the Old Boot during your turn while you hold it.");
       const scores = next.players.map((entry) => visibleVictoryPoints(next, entry));
       const highest = Math.max(...scores); const uniquelyLeading = scores[playerId] === highest && scores.filter((score) => score === highest).length === 1;
       const targetId = Number(action.targetId); const target = playerById(next, targetId);
