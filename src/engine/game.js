@@ -26,7 +26,7 @@ function randomIndex(state, length) {
 function blankResources() { return Object.fromEntries(RESOURCES.map((resource) => [resource, 0])); }
 function blankCommodities() { return Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 0])); }
 function makePlayer(id, name, { bot = false, difficulty = "normal", team = null } = {}) {
-  return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), fishTokens: [], oldBoot: false, pieces: { roads: 0, ships: 0, settlements: 0, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], points: 0, bot, difficulty, team };
+  return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), fishTokens: [], fishReplacementAvailable: false, fishReplacementTurn: null, fishExchangeUsedTurn: null, oldBoot: false, pieces: { roads: 0, ships: 0, settlements: 0, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], points: 0, bot, difficulty, team };
 }
 const note = (state, text, type = "normal") => { state.log.unshift({ text, type, at: Date.now() }); state.log = state.log.slice(0, 36); };
 const playerById = (state, id) => state.players.find((player) => player.id === id);
@@ -78,6 +78,11 @@ function drawFishToken(state, player) {
   }
   if (player.fishTokens.length >= 7) {
     state.fishDeck.splice(index, 0, token);
+    if (!player.fishReplacementAvailable && player.fishExchangeUsedTurn !== state.turn) {
+      player.fishReplacementAvailable = true;
+      player.fishReplacementTurn = state.turn;
+      note(state, `${player.name} may exchange one fish token after reaching the seven-token limit.`, "system");
+    }
     return null;
   }
   player.fishTokens.push(token);
@@ -1149,6 +1154,7 @@ export function reduceGame(state, action) {
       if (actionName === "ship" && player.pieces.ships >= 15) throw new Error("You have used all fifteen ship pieces.");
       if (actionName === "development" && next.extensions.includes("cities_knights") && (!PROGRESS_DECKS[action.track] || !next.progressDecks[action.track]?.length || player.progressCards.length >= 4)) throw new Error("Choose a progress deck with cards available and room in your hand.");
       indexes.map(Number).sort((a,b) => b-a).forEach((index) => player.fishTokens.splice(index, 1));
+      if (player.fishTokens.length < 7) player.fishReplacementAvailable = false;
       next.fishDiscard.push(...spent);
       if (actionName === "remove_robber") { next.board.robber = null; note(next, `${player.name} spent ${spent.reduce((sum,value)=>sum+value,0)} fish to chase away the robber.`, "build"); }
       else if (actionName === "remove_pirate") { next.board.pirate = null; note(next, `${player.name} spent ${spent.reduce((sum,value)=>sum+value,0)} fish to chase away the pirate.`, "build"); }
@@ -1172,6 +1178,22 @@ export function reduceGame(state, action) {
         } else { const type = next.devDeck.pop(); player.development.push({ type, boughtTurn: next.turn }); note(next, `${player.name} spent fish to draw a development card.`, "trade"); }
       }
       checkVictory(next); break;
+    }
+    case "replace_fish_token": {
+      requireTurn(next, playerId);
+      if (!isFishermen(next) || next.phase !== "main" || !player.fishReplacementAvailable || player.fishTokens.length !== 7) throw new Error("You may replace one fish token only when an overflow draw has offered the choice and you still hold seven.");
+      if (player.fishExchangeUsedTurn === player.fishReplacementTurn) throw new Error("You already replaced a fish token this turn.");
+      const index = Number(action.fishTokenIndex);
+      if (!Number.isInteger(index) || index < 0 || index >= player.fishTokens.length) throw new Error("Choose a fish token to discard.");
+      const discarded = player.fishTokens.splice(index, 1)[0];
+      next.fishDiscard.push(discarded);
+      player.fishReplacementAvailable = false;
+      player.fishExchangeUsedTurn = player.fishReplacementTurn;
+      const replacement = drawFishToken(next, player);
+      player.fishReplacementTurn = null;
+      if (replacement === null) throw new Error("The fish supply is empty.");
+      note(next, `${player.name} replaced one fish token from the supply.`, "trade");
+      break;
     }
     case "pass_old_boot": {
       requireTurn(next, playerId);

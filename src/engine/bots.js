@@ -231,6 +231,11 @@ export function chooseBotAction(state, playerId) {
   const offerAction = incomingOfferAction(state, player);
   if (offerAction) return { ...offerAction, playerId };
 
+  if (state.phase === "main" && state.currentPlayer === playerId && player.fishReplacementAvailable && player.fishTokens?.length === 7) {
+    const fishTokenIndex = player.fishTokens.indexOf(Math.min(...player.fishTokens));
+    return { type: "replace_fish_token", playerId, fishTokenIndex };
+  }
+
   if (state.phase === "setup_settlement" && state.currentPlayer === playerId) {
     const pick = chooseSetupSpot(state, playerId);
     return pick ? { type: "setup_settlement", playerId, vertexId: pick.vertexId } : null;
