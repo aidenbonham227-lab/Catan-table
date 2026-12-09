@@ -1,10 +1,10 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261209b";
-import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261209b";
-import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261209b";
-import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261209b";
-import { chooseBotAction } from "./engine/bots.js?v=20261209b";
-import { runBotSimulation } from "./engine/simulation.js?v=20261209b";
-import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261209b";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261209c";
+import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261209c";
+import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261209c";
+import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261209c";
+import { chooseBotAction } from "./engine/bots.js?v=20261209c";
+import { runBotSimulation } from "./engine/simulation.js?v=20261209c";
+import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261209c";
 
 const app = document.querySelector("#app");
 const statusEl = document.querySelector("#table-status");
@@ -298,11 +298,35 @@ function beginnerMap() {
   return { ...base, name: "Beginner island", tiles: base.tiles.map((tile, index) => ({ ...tile, terrain: BEGINNER_TILES[index]?.[0] ?? tile.terrain, number: BEGINNER_TILES[index]?.[1] ?? tile.number })), ports: editorMap.ports };
 }
 
+function mapForMode(mode = selectedMode) {
+  if (mode === "beginner") return beginnerMap();
+  if (mode === "custom") return queryMap ?? editorMap;
+  if (mode.startsWith("saved:")) return maps[Number(mode.split(":")[1])];
+  return queryMap;
+}
+
+function mapHasSea(map) { return Boolean(map?.tiles?.some((tile) => tile.terrain === "sea")); }
+
+function mapForGame() {
+  const map = mapForMode();
+  return selectedExtensions.has("seafarers") && !mapHasSea(map) ? null : map;
+}
+
 function renderLobby() {
   setStatus(isOnlineHost ? `ROOM ${peerRoom?.roomCode ?? ""}` : spectatorMode ? "Watching this table" : "Waiting for the host to start the table");
   const players = getLobbyPlayerList();
   const freeSeats = Math.max(0, lobbySeats - players.length);
   const botSeats = isOnlineHost && fillOpenSeatsWithBots ? freeSeats : 0;
+  const seafarersSelected = selectedExtensions.has("seafarers");
+  const boardOptions = [
+    ["random", seafarersSelected ? "Seafarers archipelago" : "Random island"],
+    ["beginner", "Beginner layout"],
+    ["custom", "Your custom map"],
+    ...maps.map((map, index) => [`saved:${index}`, `Saved · ${map.name ?? `Map ${index + 1}`}`]),
+  ].map(([id, label]) => {
+    const unavailable = seafarersSelected && id !== "random" && !mapHasSea(mapForMode(id));
+    return `<option value="${id}" ${selectedMode === id ? "selected" : ""} ${unavailable ? "disabled" : ""}>${escapeHtml(label)}${unavailable ? " · needs sea hexes" : ""}</option>`;
+  }).join("");
   const seatTiles = Array.from({ length: lobbySeats }, (_, index) => {
     const player = players[index];
     const isBotSeat = !player && isOnlineHost && fillOpenSeatsWithBots;
@@ -315,7 +339,7 @@ function renderLobby() {
       ${peerRoom ? `<div class="room-share"><span>ROOM CODE</span><button class="room-code" data-action="copy-code" title="Copy invite link">${escapeHtml(peerRoom.roomCode)} <span>▢</span></button><small>Tap to copy invite link</small></div>` : ""}</div>
     <div class="lobby-columns"><section class="lobby-panel players-panel"><div class="panel-heading"><div><span class="panel-kicker">01 / SEATS</span><h2>The crew</h2></div><label class="select-wrap"><span>SEATS</span><select id="seat-count" ${!isOnlineHost ? "disabled" : ""}>${[2,3,4,5,6,7,8].map((n) => `<option value="${n}" ${n === lobbySeats ? "selected" : ""}>${n} players</option>`).join("")}</select></label></div><div class="seat-list">${seatTiles}</div><div class="bot-fill"><span class="bot-icon">✦</span><span><strong>${botSeats ? `${botSeats} bot${botSeats === 1 ? "" : "s"} will join` : `${freeSeats} open seat${freeSeats === 1 ? "" : "s"}`}</strong><small>${isOnlineHost ? `Set difficulty to ${lobbySettings.botDifficulty} · change this before starting` : "The host chooses whether bots fill open seats."}</small></span>${isOnlineHost ? `<button class="bot-badge" data-action="toggle-bot-fill">${fillOpenSeatsWithBots ? "BOTS ON" : "ADD BOTS"}</button>` : `<span class="bot-badge">BOT READY</span>`}</div></section>
       <section class="lobby-panel settings-panel"><div class="panel-heading"><div><span class="panel-kicker">02 / HOUSE RULES</span><h2>Set the tone</h2></div></div><div class="setting-grid">
-        <label class="setting"><span>Board layout</span><select data-layout>${[["random","Random island"],["beginner","Beginner layout"],["custom","Your custom map"],...maps.map((map,index)=>[`saved:${index}`,`Saved · ${map.name ?? `Map ${index+1}`}`])].map(([id,label])=>`<option value="${id}" ${selectedMode===id?"selected":""}>${escapeHtml(label)}</option>`).join("")}</select></label>
+        <label class="setting"><span>Board layout</span><select data-layout>${boardOptions}</select></label>
         <label class="setting"><span>Victory points</span><select data-setting="target">${[8,9,10,11,12,13,14,15,16,17,18].map((n) => `<option ${n === lobbySettings.target ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         <label class="setting"><span>Trade with bank</span><select data-setting="tradeRatio">${[4,3].map((n) => `<option value="${n}" ${n === lobbySettings.tradeRatio ? "selected" : ""}>${n}:1 base</option>`).join("")}</select></label>
         <label class="setting"><span>Discard trigger</span><select data-setting="discardLimit">${[6,7,8,9,10].map((n) => `<option ${n === lobbySettings.discardLimit ? "selected" : ""}>${n} cards</option>`).join("")}</select></label>
@@ -836,7 +860,7 @@ async function resumeSavedGame(savedId = "") {
 
 function startPractice() {
   peerRoom?.destroy(); peerRoom = null; isOnlineHost = false; localPlayerId = 0; spectatorMode = false;
-  const map = selectedMode === "beginner" ? beginnerMap() : selectedMode === "custom" ? (queryMap ?? editorMap) : selectedMode.startsWith("saved:") ? maps[Number(selectedMode.split(":")[1])] : queryMap;
+  const map = mapForGame();
   gameState = createGame({ names: [playerName], botCount: 3, settings: lobbySettings, extensions: currentExtensions(), customMap: map, teams: selectedExtensions.has("teams"), tbScenario: lobbySettings.tbScenario });
   fogViewEnabled = gameState.extensions.includes("fog"); revealedBefore = new Set();
   screen = "game"; modal = null; setStatus("Practice table"); render();
@@ -867,7 +891,7 @@ function startOnlineGame() {
   const humans = [{ id: 0, name: playerName }, ...[...lobbyGuests.entries()].sort((a,b)=>a[0]-b[0]).map(([id,guest])=>({ id, name: guest.name }))];
   const names = humans.map((entry) => entry.name);
   const botCount = fillOpenSeatsWithBots ? Math.max(0, lobbySeats - names.length) : 0;
-  const map = selectedMode === "beginner" ? beginnerMap() : selectedMode === "custom" ? (queryMap ?? editorMap) : selectedMode.startsWith("saved:") ? maps[Number(selectedMode.split(":")[1])] : queryMap;
+  const map = mapForGame();
   gameState = createGame({ names, botCount, settings: lobbySettings, extensions: currentExtensions(), customMap: map, teams: selectedExtensions.has("teams"), tbScenario: lobbySettings.tbScenario });
   fogViewEnabled = gameState.extensions.includes("fog"); revealedBefore = new Set();
   const assigned = new Set();
@@ -1028,7 +1052,12 @@ function updateEditor(event) {
     if (requested < lobbyGuests.size + 1) { toast("Seat count must include everyone already connected.", "error"); render(); return; }
     lobbySeats = requested; if (peerRoom) peerRoom.maxSeats = lobbySeats; render();
   } else if (event.target.matches("[data-layout]")) {
-    selectedMode = event.target.value; render();
+    const requestedMode = event.target.value;
+    if (selectedExtensions.has("seafarers") && requestedMode !== "random" && !mapHasSea(mapForMode(requestedMode))) {
+      toast("Seafarers needs sea hexes. Choose the generated archipelago or add sea to your custom map.", "error");
+      selectedMode = "random"; render(); return;
+    }
+    selectedMode = requestedMode; render();
   } else if (event.target.matches("[data-setting]")) {
     const key = event.target.dataset.setting;
     const oldTarget = defaultTargetFor();
@@ -1051,9 +1080,14 @@ app.addEventListener("click", async (event) => {
     if (!wasSelected && ((id === "seafarers" && selectedExtensions.has("explorers_pirates")) || (id === "explorers_pirates" && selectedExtensions.has("seafarers")))) { toast("Official rules do not combine Seafarers with Explorers & Pirates because their ship rules conflict.", "error"); return; }
     const oldDefaultTarget = defaultTargetFor();
     if (wasSelected) selectedExtensions.delete(id); else selectedExtensions.add(id);
+    let mapNotice = "";
+    if (!wasSelected && id === "seafarers" && !mapHasSea(mapForMode())) {
+      selectedMode = "random";
+      mapNotice = " Using the generated Seafarers archipelago because the selected map has no sea.";
+    }
     localStorage.setItem(MODULES_KEY, JSON.stringify([...selectedExtensions].filter((extension) => extension !== "core")));
     if (lobbySettings.target === oldDefaultTarget) lobbySettings.target = defaultTargetFor();
-    toast(`${wasSelected ? "Removed" : "Added"} ${getRuleModules().find((module) => module.id === id)?.name ?? id} ${wasSelected ? "from" : "to"} the next game.`);
+    toast(`${wasSelected ? "Removed" : "Added"} ${getRuleModules().find((module) => module.id === id)?.name ?? id} ${wasSelected ? "from" : "to"} the next game.${mapNotice}`);
     render(); return;
   }
   switch (action) {

@@ -1,5 +1,5 @@
-import { createBoard, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261209b";
-import { createRuleSet } from "./rules.js?v=20261209b";
+import { createBoard, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261209c";
+import { createRuleSet } from "./rules.js?v=20261209c";
 
 export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"];
 export const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
@@ -261,8 +261,12 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   const desired = Math.min(8, Math.max(players.length, names.length + botCount));
   while (players.length < desired) players.push(makePlayer(players.length, `Bot ${players.length}`, { bot: true, difficulty: options.botDifficulty }));
   if (teams && !extensions.includes("teams")) extensions = [...extensions, "teams"];
+  const gameMap = extensions.includes("seafarers")
+    ? (customMap?.tiles?.some((tile) => tile.terrain === "sea") ? customMap : createSeafarersMap())
+    : customMap;
+  const board = createBoard({ customMap: gameMap, playerCount: players.length });
   const state = {
-    version: 1, gameId: `${Date.now()}-${Math.random().toString(36).slice(2)}`, rngState, actionHistory: [], offerSequence: 1, players, board: createBoard({ customMap: customMap ?? (extensions.includes("seafarers") ? createSeafarersMap() : null), playerCount: players.length }), settings: options, extensions, expansions: {}, teams: teams || extensions.includes("teams"), fog: null,
+    version: 1, gameId: `${Date.now()}-${Math.random().toString(36).slice(2)}`, rngState, actionHistory: [], offerSequence: 1, players, board, settings: options, extensions, expansions: {}, teams: teams || extensions.includes("teams"), fog: null,
     phase: "setup_settlement", setupIndex: 0, setupOrder: [...players.map((p) => p.id), ...players.map((p) => p.id).reverse()], turn: 0, round: 0, currentPlayer: players[0].id,
     dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 12])), coinBank: 100, barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], pendingDefenseRewards: [], pendingProgressDiscards: [], pendingRollResolution: null, pendingKnightDisplacement: null, usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
   };

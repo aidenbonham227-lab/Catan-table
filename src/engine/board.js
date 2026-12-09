@@ -150,6 +150,32 @@ export function createBoard({ customMap, playerCount = 4 } = {}) {
     }
     board.robber = Number.isInteger(customMap.robber) ? customMap.robber : board.tiles.find((tile) => tile.terrain === "desert")?.id ?? board.tiles.find((tile) => tile.terrain !== "sea")?.id ?? 0;
     board.pirate = Number.isInteger(customMap.pirate) ? customMap.pirate : null;
+    if (board.tiles.some((tile) => tile.terrain === "sea") && !customMap.tiles.some((tile) => tile.islandId)) {
+      const land = board.tiles.filter((tile) => tile.terrain !== "sea");
+      const neighbors = new Map(land.map((tile) => [tile.id, []]));
+      for (const edge of board.edges) {
+        if (edge.tiles.length !== 2) continue;
+        const [first, second] = edge.tiles;
+        if (neighbors.has(first) && neighbors.has(second)) { neighbors.get(first).push(second); neighbors.get(second).push(first); }
+      }
+      const unseen = new Set(land.map((tile) => tile.id));
+      const islands = [];
+      while (unseen.size) {
+        const start = unseen.values().next().value;
+        const queue = [start]; const component = [];
+        unseen.delete(start);
+        while (queue.length) {
+          const tileId = queue.shift(); component.push(tileId);
+          for (const neighbor of neighbors.get(tileId) ?? []) if (unseen.delete(neighbor)) queue.push(neighbor);
+        }
+        islands.push(component);
+      }
+      islands.sort((a, b) => b.length - a.length);
+      for (const [index, island] of islands.entries()) for (const tileId of island) {
+        board.tiles[tileId].islandId = index === 0 ? "home" : `custom-island-${index}`;
+        board.tiles[tileId].homeIsland = index === 0;
+      }
+    }
     if (!Array.isArray(customMap.ports)) {
       const coast = board.edges.filter((edge) => {
         const adjacent = edge.tiles.map((tileId) => board.tiles[tileId].terrain);
