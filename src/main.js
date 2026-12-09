@@ -1,6 +1,7 @@
 import { createGame, reduceGame, currentPlayer, legalRoads, legalVertices, legalKnightVertices, legalRobberTiles, canPay, COSTS, RESOURCES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js";
 import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js";
 import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js";
+import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js";
 import { chooseBotAction } from "./engine/bots.js";
 import { runBotSimulation } from "./engine/simulation.js";
 import { PeerRoom, makeInviteUrl } from "./engine/network.js";
@@ -107,11 +108,13 @@ function currentExtensions() { return [...selectedExtensions].filter((id) => id 
 function moduleCard(group) {
   const item = getRuleModules().find((mod) => mod.id === group.id);
   const active = selectedExtensions.has(group.id);
-  const status = item.implementation === "scaffold" ? "Rules module scaffold" : item.implementation === "partial" ? "Core rules playable · expansion in progress" : "Playable module";
-  return `<button class="module-card ${active ? "selected" : ""}" data-extension="${group.id}" aria-pressed="${active}">
-    <span class="module-tag">${group.tag}</span><span class="module-check">${active ? "✓" : "+"}</span>
+  const referenceOnly = item.implementation === "scaffold";
+  const status = referenceOnly ? "Open rules · not playable yet" : item.implementation === "partial" ? "Some expansion rules playable · coverage in progress" : "Playable module";
+  const stateLabel = referenceOnly ? `aria-label="Open ${escapeHtml(group.title)} rules. This module is not playable yet."` : `aria-pressed="${active}"`;
+  return `<button class="module-card ${active ? "selected" : ""}" data-extension="${group.id}" ${stateLabel}>
+    <span class="module-tag">${group.tag}</span><span class="module-check">${referenceOnly ? "↗" : active ? "✓" : "+"}</span>
     <strong>${escapeHtml(group.title)}</strong><span>${escapeHtml(item.description)}</span>
-    <small class="module-status ${item.implementation === "scaffold" || item.implementation === "partial" ? "muted partial" : ""}">${status}</small>
+    <small class="module-status ${referenceOnly || item.implementation === "partial" ? "muted partial" : ""}">${status}</small>
   </button>`;
 }
 
@@ -201,7 +204,7 @@ function renderHome() {
     <div class="section-intro"><div><div class="eyebrow">PICK YOUR ISLAND</div><h2>One table, many ways to play.</h2></div><div><button class="text-button" data-action="open-tutorial">Take the short tutorial ↗</button><button class="text-button" data-action="open-rules">Browse the rulebook ↗</button></div></div>
     <div class="module-grid">${modules}</div>
     <div class="bottom-tools"><div class="tool-copy"><span class="tool-icon">⌘</span><div><strong>Make the map yours</strong><span>Shape a board, check its balance, then share it with one link.</span></div></div><div class="tool-actions"><button class="button secondary" data-action="open-map">Open map editor</button><button class="button quiet" data-action="open-bots">Bot lab</button><button class="button quiet" data-action="open-rules">How to play</button></div></div>
-    <div class="module-note">Core game rules are playable now. Expansion scenario cards marked “scaffold” show where their rules plug in; those scenarios still need implementation.</div>
+    <div class="module-note">The rule reference now covers every named scenario in the listed expansions. Core play is active; several expansion rules still need to be connected to the game engine.</div>
   </section>`;
   if (colorblind) document.body.classList.add("colorblind");
 }
@@ -380,15 +383,15 @@ function renderModal() {
       ["Flexible trades", "This table allows a zero amount on either side so players can give cards freely or ask for a gift. This is a house rule; the standard CATAN rule requires trades to exchange resources."],
       ["5–6 players", "The current official 5–6 player rule uses paired turns: the first player rolls and takes a full turn, then the paired player takes an action phase. The paired player can build and trade with the bank, but cannot trade with other players. This replaces the older special build phase."],
       ["7–8 players", "This table uses a house rule for 7–8 seats: after a full turn, each seat gets one build action or may pass. The official CATAN 5–6 extension does not cover 7–8 players."],
-      ["Cities & Knights", "The reverse setup placement is a city with one road; its owner takes one starting resource from each adjacent productive hex. A basic knight costs one wool and one ore and must stand on a free intersection connected to your road. Pay one grain to activate it. The goal is 13 points, and this expansion does not award Largest Army. Knight placement, activation, setup cities, and the 13 point goal work here; commodities, city improvements, the event die, barbarian attacks, progress cards, and metropolises are still in development."],
-      ["Seafarers", "Scenario boards add sea routes and island objectives. Ships cost one lumber and one wool, gold fields let a producing settlement choose a resource, and the pirate can block shipping lanes. Scenario rules are not active in this version."],
-      ["Traders & Barbarians", "The five campaign scenarios are Fishermen of Catan, Rivers of Catan, The Caravans, Barbarian Attack, and Traders & Barbarians. Their pieces, event rules, and objectives are not active in this version."],
-      ["Explorers & Pirates", "This expansion uses harbor settlements, ships and crews to explore, then complete missions. Official rules do not combine it with Seafarers because their ship rules conflict. Its exploration and mission rules are not active in this version."],
       ["Teams", "Seats alternate between teams. Teammates share the victory point target; 2v2, 3v3, and 4v4 tables use 4, 6, or 8 seats."],
       ["Hidden tiles", "Each player reveals nearby face-down terrain from their own settlements. This is a house rule and can be used with a base map."],
     ];
-    const officialLinks = `<div class="rule-links"><a href="https://www.catan.com/understand-catan/game-rules" target="_blank" rel="noopener">Official rulebook downloads ↗</a><a href="https://www.catan.com/faq/catan" target="_blank" rel="noopener">Core rules FAQ ↗</a><a href="https://www.catan.com/cities-knights" target="_blank" rel="noopener">Cities & Knights rules ↗</a><a href="https://www.catan.com/faq/cities-knights" target="_blank" rel="noopener">Cities & Knights FAQ ↗</a><a href="https://www.catan.com/seafarers" target="_blank" rel="noopener">Seafarers rules ↗</a><a href="https://www.catan.com/traders-barbarians" target="_blank" rel="noopener">Traders & Barbarians rules ↗</a><a href="https://www.catan.com/explorers-pirates" target="_blank" rel="noopener">Explorers & Pirates rules ↗</a></div>`;
-    body = `<label class="rule-search"><span>⌕</span><input id="rule-search" value="${escapeHtml(searchRules)}" placeholder="Search a rule…"/></label><div class="rulebook-list">${list.filter(([heading, text]) => `${heading} ${text}`.toLowerCase().includes(searchRules.toLowerCase())).map(([heading,text]) => `<details open><summary>${heading}<span>+</span></summary><p>${text}</p></details>`).join("") || `<p class="modal-copy">No matching rule. Try another word.</p>`}</div>${officialLinks}<div class="module-footnote">These short guides are original summaries. Use the official PDFs for complete rules and scenario diagrams. Expansion details are clearly marked when they are not implemented.</div>`;
+    const selectedModes = gameState?.extensions ?? [...selectedExtensions];
+    const expansionEntries = RULEBOOK_SECTIONS.filter((section) => !gameState && selectedModes.length <= 1 || selectedModes.includes(section.mode))
+      .flatMap((section) => section.rules.map(([heading, text]) => [`${section.title} · ${heading}`, text]));
+    const searchableRules = [...list, ...expansionEntries];
+    const officialLinks = `<div class="rule-links">${OFFICIAL_RULE_LINKS.map(([title, url]) => `<a href="${url}" target="_blank" rel="noopener">${title} official rules ↗</a>`).join("")}<a href="https://www.catan.com/faq/cities-knights" target="_blank" rel="noopener">Cities & Knights FAQ ↗</a><a href="https://www.catan.com/faq/catan" target="_blank" rel="noopener">Core rules FAQ ↗</a></div>`;
+    body = `<label class="rule-search"><span>⌕</span><input id="rule-search" value="${escapeHtml(searchRules)}" placeholder="Search a rule…"/></label><div class="rulebook-list">${searchableRules.filter(([heading, text]) => `${heading} ${text}`.toLowerCase().includes(searchRules.toLowerCase())).map(([heading,text]) => `<details open><summary>${escapeHtml(heading)}<span>+</span></summary><p>${escapeHtml(text)}</p></details>`).join("") || `<p class="modal-copy">No matching rule. Try another word.</p>`}</div>${officialLinks}<div class="module-footnote">This searchable guide is written in our own words and now includes the named scenarios for every expansion. The official rulebooks contain complete component lists, diagrams, and scenario setup; some expansion mechanics described here are not yet enforced by the game engine.</div>`;
   } else if (modal.type === "tutorial") {
     title = "A three-minute start."; kicker = "QUICK TUTORIAL";
     const steps = [["1 / Find your foothold", "At setup, pick two good intersections and place a road beside each settlement. Mix your numbers and resources so you have options."], ["2 / Roll for resources", "Roll at the start of your turn. Settlements collect one matching resource; cities collect two. Seven moves the robber after any required discards."], ["3 / Grow your network", "Build connected roads and settlements, upgrade to cities, and trade spare cards with players or the bank. Ports can improve your bank ratio."], ["4 / Reach the goal", "Collect points from settlements, cities, awards, and hidden victory point cards. Be the first to reach the target score on your turn."]];
@@ -408,7 +411,7 @@ function renderModal() {
   } else if (modal.type === "bots") {
     title = "Let the bots play."; kicker = "BOT BALANCE LAB";
     const result = modal.results;
-    body = `${modal.progress ? `<div class="sim-progress"><span>GAME ${modal.progress.completed} / ${modal.progress.total}</span><div><i style="width:${Math.round(modal.progress.completed / modal.progress.total * 100)}%"></i></div></div>` : ""}${result ? `<div class="sim-results"><div class="sim-wins">${result.wins.map((entry)=>`<div><span class="seat-color" style="--seat-color:var(--player-${entry.id})">${entry.id+1}</span><strong>${escapeHtml(entry.name)}</strong><span>${entry.wins} win${entry.wins===1?"":"s"}</span></div>`).join("")}</div><div class="sim-games">${result.games.map((game,index)=>`<p><b>Game ${index+1}</b><span>${escapeHtml(game.winner)} · ${game.points} VP · ${game.rounds} rounds</span></p>`).join("")}</div>${result.capped?`<small>${result.capped} game(s) reached the turn cap.</small>`:""}</div>` : `<form id="bot-sim-form" class="modal-form"><label>Players<select name="players">${[2,3,4,5,6,7,8].map((n)=>`<option value="${n}" ${n===4?"selected":""}>${n} bots</option>`).join("")}</select></label><label>Games<select name="games">${[1,3,5].map((n)=>`<option value="${n}" ${n===3?"selected":""}>${n} game${n===1?"":"s"}</option>`).join("")}</select></label><label>Difficulty<select name="difficulty">${["easy","normal","hard"].map((level)=>`<option ${level==="normal"?"selected":""}>${level}</option>`).join("")}</select></label><button class="button primary" type="submit" ${modal.running?"disabled":""}>${modal.running?"Simulation running…":"Run simulation →"}</button></form>`}<p class="modal-footnote">Each result uses the same core rules and a freshly shuffled board. Games that reach the action cap are shown separately.</p>`;
+    body = `${modal.progress ? `<div class="sim-progress"><span>GAME ${modal.progress.completed} / ${modal.progress.total}</span><div><i style="width:${Math.round(modal.progress.completed / modal.progress.total * 100)}%"></i></div></div>` : ""}${result ? `<div class="sim-results"><div class="sim-wins">${result.wins.map((entry)=>`<div><span class="seat-color" style="--seat-color:var(--player-${entry.id})">${entry.id+1}</span><strong>${escapeHtml(entry.name)}</strong><span>${entry.wins} win${entry.wins===1?"":"s"}</span></div>`).join("")}</div><div class="sim-games">${result.games.map((game,index)=>`<p><b>Game ${index+1}</b><span>${escapeHtml(game.winner)} · ${game.points} VP · ${game.rounds} rounds${game.stoppedBecause ? ` · ${escapeHtml(game.stoppedBecause)}` : ""}</span></p>`).join("")}</div>${result.capped?`<small>${result.capped} game(s) did not finish before the action limit.</small>`:""}</div>` : `<form id="bot-sim-form" class="modal-form"><label>Players<select name="players">${[2,3,4,5,6,7,8].map((n)=>`<option value="${n}" ${n===4?"selected":""}>${n} bots</option>`).join("")}</select></label><label>Games<select name="games">${[1,3,5].map((n)=>`<option value="${n}" ${n===3?"selected":""}>${n} game${n===1?"":"s"}</option>`).join("")}</select></label><label>Difficulty<select name="difficulty">${["easy","normal","hard"].map((level)=>`<option ${level==="normal"?"selected":""}>${level}</option>`).join("")}</select></label><button class="button primary" type="submit" ${modal.running?"disabled":""}>${modal.running?"Simulation running…":"Run simulation →"}</button></form>`}<p class="modal-footnote">Bots use player trades and road-building goals on a freshly shuffled board. The report shows when a game reaches its action limit or stalls.</p>`;
   }
   return `<div class="modal-backdrop" data-action="close-modal"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button class="modal-close" data-action="close-modal" aria-label="Close">×</button><span class="panel-kicker">${kicker}</span><h2 id="modal-title">${title}</h2>${body}</section></div>`;
 }
@@ -565,7 +568,8 @@ function scheduleBots() {
   clearTimeout(botTimer);
   if (!gameState || gameState.gameOver || !peerRoom?.isHost && screen !== "game") return;
   if (peerRoom && !peerRoom.isHost) return;
-  const candidate = gameState.phase === "discard" ? gameState.pendingDiscards.find((entry) => gameState.players[entry.playerId]?.bot)?.playerId : (["move_robber", "steal"].includes(gameState.phase) ? gameState.robberOwner : gameState.currentPlayer);
+  const botReply = gameState.offers.find((offer) => gameState.players.find((player) => player.id === offer.to)?.bot);
+  const candidate = botReply?.to ?? (gameState.phase === "discard" ? gameState.pendingDiscards.find((entry) => gameState.players.find((player) => player.id === entry.playerId)?.bot)?.playerId : (["move_robber", "steal"].includes(gameState.phase) ? gameState.robberOwner : gameState.currentPlayer));
   if (candidate === undefined || !gameState.players[candidate]?.bot) return;
   botTimer = setTimeout(() => {
     if (!gameState) return;
@@ -705,6 +709,14 @@ app.addEventListener("click", async (event) => {
   const action = button.dataset.action;
   if (button.dataset.extension) {
     const id = button.dataset.extension; const wasSelected = selectedExtensions.has(id);
+    const module = getRuleModules().find((entry) => entry.id === id);
+    if (!wasSelected && module?.implementation === "scaffold") {
+      searchRules = module.name;
+      modal = { type: "help" };
+      render();
+      toast(`${module.name} is not playable yet. Its rule reference is open.`);
+      return;
+    }
     if (!wasSelected && ((id === "seafarers" && selectedExtensions.has("explorers_pirates")) || (id === "explorers_pirates" && selectedExtensions.has("seafarers")))) { toast("Official rules do not combine Seafarers with Explorers & Pirates because their ship rules conflict.", "error"); return; }
     if (wasSelected) selectedExtensions.delete(id); else selectedExtensions.add(id);
     if (id === "cities_knights" && !wasSelected && lobbySettings.target === 10) lobbySettings.target = 13;
