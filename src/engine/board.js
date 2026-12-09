@@ -1,5 +1,5 @@
-export const TERRAIN = ["forest", "hills", "pasture", "fields", "mountains", "desert", "sea", "gold_fields", "swamp"];
-export const TERRAIN_LABELS = { forest: "Forest", hills: "Hills", pasture: "Pasture", fields: "Fields", mountains: "Mountains", desert: "Desert", sea: "Sea", gold_fields: "Gold fields", swamp: "Swamp" };
+export const TERRAIN = ["forest", "hills", "pasture", "fields", "mountains", "desert", "sea", "gold_fields", "swamp", "oasis"];
+export const TERRAIN_LABELS = { forest: "Forest", hills: "Hills", pasture: "Pasture", fields: "Fields", mountains: "Mountains", desert: "Desert", sea: "Sea", gold_fields: "Gold fields", swamp: "Swamp", oasis: "Oasis" };
 export const RESOURCE_FOR_TERRAIN = { forest: "wood", hills: "brick", pasture: "sheep", fields: "wheat", mountains: "ore" };
 export const RESOURCE_LABELS = { wood: "Lumber", brick: "Brick", sheep: "Wool", wheat: "Grain", ore: "Ore" };
 const NORMAL_TERRAINS = ["forest", "forest", "forest", "forest", "hills", "hills", "hills", "pasture", "pasture", "pasture", "pasture", "fields", "fields", "fields", "fields", "mountains", "mountains", "mountains", "desert"];
@@ -131,7 +131,7 @@ export function createBoard({ customMap, playerCount = 4 } = {}) {
       if (TERRAIN.includes(custom.terrain)) target.terrain = custom.terrain;
       target.islandId = custom.islandId ?? null;
       target.homeIsland = Boolean(custom.homeIsland);
-      target.number = ["desert", "sea"].includes(target.terrain) ? null : (custom.number === null ? null : Number(custom.number || target.number));
+      target.number = ["desert", "sea", "oasis"].includes(target.terrain) ? null : (custom.number === null ? null : Number(custom.number || target.number));
     });
     if (Array.isArray(customMap.ports)) {
       const usableCoast = board.edges.filter((edge) => {

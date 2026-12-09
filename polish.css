@@ -48,3 +48,16 @@
 .river-wealth-status { padding-top: 8px; letter-spacing: .03em; }
 .score-coins { display: block; margin-top: 2px; color: #957746; font-size: 9px; font-weight: 500; }
 .module-card:disabled { cursor: not-allowed; opacity: .68; }
+.oasis-label path { fill: none; stroke: #f4edd3; stroke-width: 1.5; stroke-linecap: round; }
+.oasis-label text { fill: #fff8e8; text-anchor: middle; font: 700 4.2px "DM Mono", monospace; letter-spacing: .1em; }
+.camel-marker { pointer-events: none; }
+.camel-marker path { fill: #89613b; stroke: #f2dbb0; stroke-width: .8; stroke-linejoin: round; }
+.camel-marker circle { fill: #6e4a2b; }
+.caravan-vote-panel { display: grid; grid-template-columns:minmax(170px,1.5fr) repeat(3,minmax(70px,.6fr)) auto; align-items:end; gap:9px; margin:12px 0; padding:13px; border:1px solid #dfd7c4; border-radius:12px; background:#f2f0e5; }
+.caravan-vote-panel>div { display:grid; gap:4px; align-self:center; }
+.caravan-vote-panel strong { color:#344d43; font:600 14px Fraunces,serif; }
+.caravan-vote-panel small { color:#75847d; font-size:10px; line-height:1.4; }
+.caravan-vote-panel label { display:grid; gap:5px; color:#72817a; font:500 8px "DM Mono",monospace; letter-spacing:.08em; text-transform:uppercase; }
+.caravan-vote-panel select,.caravan-vote-panel input { min-width:0; width:100%; border:1px solid #dedbd2; border-radius:8px; background:#fffdf6; padding:9px; color:#344840; font-size:11px; }
+.caravan-vote-panel.waiting { grid-template-columns:1fr; align-items:center; }
+@media(max-width:720px){.caravan-vote-panel{grid-template-columns:1fr 1fr}.caravan-vote-panel>div{grid-column:1/-1}.caravan-vote-panel .button{grid-column:1/-1}}

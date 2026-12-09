@@ -38,6 +38,7 @@ function pipValue(number) { return number ? 6 - Math.abs(7 - number) : 0; }
 
 function isFishermen(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "fishermen"; }
 function isRivers(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "rivers"; }
+function isCaravans(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "caravans"; }
 function initializeFishermen(state) {
   if (!isFishermen(state)) return;
   const board = state.board;
@@ -135,6 +136,92 @@ function initializeRivers(state) {
   updateRiverWealth(state);
 }
 
+function initializeCaravans(state) {
+  if (!isCaravans(state)) return;
+  const land = state.board.tiles.filter((tile) => tile.terrain !== "sea");
+  const centerX = land.reduce((sum, tile) => sum + tile.x, 0) / Math.max(1, land.length);
+  const centerY = land.reduce((sum, tile) => sum + tile.y, 0) / Math.max(1, land.length);
+  const desertTiles = land.filter((tile) => tile.terrain === "desert");
+  const oasis = [...(desertTiles.length ? desertTiles : land)].sort((a, b) => Math.hypot(a.x - centerX, a.y - centerY) - Math.hypot(b.x - centerX, b.y - centerY))[0];
+  oasis.terrain = "oasis"; oasis.number = null; oasis.extraNumbers = [];
+  state.board.robber = null;
+  const starts = oasis.edges.filter((_, index) => index % 2 === 0).slice(0, 3);
+  state.expansions.traders_barbarians.caravanRoutes = starts.map((edgeId) => ({ edges: [], frontVertex: null, startEdge: edgeId }));
+  state.expansions.traders_barbarians.camelSupply = state.players.length <= 4 ? 22 : state.players.length <= 6 ? 33 : 44;
+  state.players.forEach((player) => { player.caravanDue = false; });
+}
+
+export function legalCamelPaths(state) {
+  if (!isCaravans(state) || state.expansions.traders_barbarians.camelSupply <= 0) return [];
+  const used = new Set(state.expansions.traders_barbarians.caravanRoutes.flatMap((route) => route.edges));
+  const candidates = [];
+  for (const [routeIndex, route] of state.expansions.traders_barbarians.caravanRoutes.entries()) {
+    if (!route.edges.length) {
+      if (!used.has(route.startEdge)) candidates.push({ routeIndex, edgeId: route.startEdge });
+      continue;
+    }
+    for (const edgeId of state.board.vertices[route.frontVertex]?.edges ?? []) {
+      const edge = state.board.edges[edgeId];
+      if (!edge || used.has(edgeId) || !edge.tiles.some((tileId) => state.board.tiles[tileId].terrain !== "sea")) continue;
+      candidates.push({ routeIndex, edgeId });
+    }
+  }
+  return candidates;
+}
+
+function startCaravanVote(state, initiatorId, continuation) {
+  const expansion = state.expansions.traders_barbarians;
+  if (!isCaravans(state) || expansion.camelSupply <= 0 || !legalCamelPaths(state).length) {
+    if (continuation) { state.phase = continuation.phase; state.currentPlayer = continuation.currentPlayer; }
+    return;
+  }
+  const start = state.players.findIndex((player) => player.id === initiatorId);
+  const order = Array.from({ length: state.players.length }, (_, offset) => state.players[(start + offset) % state.players.length].id);
+  expansion.caravanVote = { initiatorId, order, index: 0, bids: [], continuation };
+  state.phase = "caravan_vote";
+  state.currentPlayer = order[0];
+  note(state, "The players are voting on the next camel path. Bid wool or grain, then choose a route.", "system");
+}
+
+function finishCaravanVote(state) {
+  const expansion = state.expansions.traders_barbarians;
+  const vote = expansion.caravanVote;
+  const legal = legalCamelPaths(state);
+  const weighted = new Map();
+  for (const bid of vote.bids) weighted.set(bid.edgeId, (weighted.get(bid.edgeId) ?? 0) + bid.votes);
+  const total = vote.bids.reduce((sum, bid) => sum + bid.votes, 0);
+  const consensus = [...weighted.entries()].sort((a, b) => b[1] - a[1])[0];
+  let chosenEdge = consensus && consensus[1] > total / 2 ? consensus[0] : null;
+  if (chosenEdge === null) {
+    const top = [...vote.bids].sort((a, b) => b.votes - a.votes);
+    if (top[0]?.votes > (top[1]?.votes ?? -1)) chosenEdge = top[0].edgeId;
+    else chosenEdge = vote.bids.find((bid) => bid.playerId === vote.initiatorId)?.edgeId;
+  }
+  if (!legal.some((candidate) => candidate.edgeId === chosenEdge)) chosenEdge = legal[0]?.edgeId;
+  const placement = legal.find((candidate) => candidate.edgeId === chosenEdge);
+  if (placement) {
+    const route = expansion.caravanRoutes[placement.routeIndex];
+    const edge = state.board.edges[placement.edgeId];
+    route.edges.push(placement.edgeId);
+    route.frontVertex = route.frontVertex === null ? edge.a : edge.a === route.frontVertex ? edge.b : edge.a;
+    expansion.camelSupply--;
+    note(state, `A camel extended caravan ${placement.routeIndex + 1}. Camel-adjacent roads count double for Longest Road.`, "build");
+  }
+  const continuation = vote.continuation;
+  delete expansion.caravanVote;
+  const roads = new Set(expansion.caravanRoutes.flatMap((route) => route.edges));
+  for (const player of state.players) {
+    for (const building of player.structures) {
+      const adjacentCamels = state.board.vertices[building.vertex].edges.filter((edgeId) => roads.has(edgeId)).length;
+      building.caravanBonus = adjacentCamels >= 2;
+    }
+  }
+  updateAwards(state); checkVictory(state);
+  if (state.gameOver) return;
+  state.phase = continuation?.phase ?? "main";
+  state.currentPlayer = continuation?.currentPlayer ?? state.currentPlayer;
+}
+
 function refillFishDeck(state) {
   if (state.fishDeck?.length || !state.fishDiscard?.length) return;
   state.fishDeck = [...state.fishDiscard]; state.fishDiscard = [];
@@ -166,9 +253,10 @@ function drawFishToken(state, player) {
 
 export function createGame({ names = ["You"], botCount = 3, settings = {}, extensions = ["core"], customMap = null, teams = false, tbScenario } = {}) {
   const rngState = Math.floor(Math.random() * 0x100000000) >>> 0;
-  const defaultTarget = extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : 14) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
-  const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? defaultTarget, tbScenario: tbScenario ?? settings.tbScenario ?? "fishermen" };
-  if (extensions.includes("traders_barbarians") && !["fishermen", "rivers"].includes(options.tbScenario)) throw new Error("That Traders & Barbarians scenario is documented but is not playable yet.");
+  const scenario = tbScenario ?? settings.tbScenario ?? "fishermen";
+  const defaultTarget = extensions.includes("traders_barbarians") && scenario === "caravans" ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : 14) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
+  const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? defaultTarget, tbScenario: scenario };
+  if (extensions.includes("traders_barbarians") && !["fishermen", "rivers", "caravans"].includes(options.tbScenario)) throw new Error("That Traders & Barbarians scenario is documented but is not playable yet.");
   const players = names.map((name, index) => makePlayer(index, name || `Player ${index + 1}`));
   const desired = Math.min(8, Math.max(players.length, names.length + botCount));
   while (players.length < desired) players.push(makePlayer(players.length, `Bot ${players.length}`, { bot: true, difficulty: options.botDifficulty }));
@@ -181,6 +269,7 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   createRuleSet(extensions, options).initialize(state);
   initializeFishermen(state);
   initializeRivers(state);
+  initializeCaravans(state);
   if (extensions.includes("cities_knights")) {
     state.board.robber = null;
     if (extensions.includes("seafarers")) state.board.pirate = null;
@@ -280,7 +369,7 @@ function visibleVictoryPoints(state, player) {
 
 export function legalRobberTiles(state) {
   if (state.extensions.includes("cities_knights") && !state.barbarianAttacks) return [];
-  const candidates = state.board.tiles.filter((tile) => tile.id !== state.board.robber && tile.terrain !== "sea");
+  const candidates = state.board.tiles.filter((tile) => tile.id !== state.board.robber && tile.terrain !== "sea" && tile.terrain !== "oasis");
   if (!state.settings.friendlyRobber) return candidates.map((tile) => tile.id);
   const safe = candidates.filter((tile) => tile.vertices.every((vertexId) => {
     const ownerId = structureAt(state, vertexId)?.playerId;
@@ -389,16 +478,18 @@ export function legalShipMoves(state, playerId) {
 }
 
 function recalculatePoints(state) {
-  for (const player of state.players) player.points = player.structures.reduce((sum, item) => sum + (item.kind === "city" ? 2 : 1) + (item.metropolis ? 2 : 0), 0) + player.development.filter((card) => card.type === "victory_point").length + (player.progressCards ?? []).filter((card) => card.victoryPoint).length + (player.scenarioVP ?? 0) + (state.expansions.cities_knights?.merchant?.playerId === player.id ? 1 : 0) + (isRivers(state) && state.expansions.traders_barbarians.wealthiestId === player.id ? 1 : 0) - (isRivers(state) && state.expansions.traders_barbarians.poorIds?.includes(player.id) ? 2 : 0);
+  const caravanEdges = new Set(isCaravans(state) ? state.expansions.traders_barbarians.caravanRoutes.flatMap((route) => route.edges) : []);
+  for (const player of state.players) player.points = player.structures.reduce((sum, item) => sum + (item.kind === "city" ? 2 : 1) + (item.metropolis ? 2 : 0) + (isCaravans(state) && state.board.vertices[item.vertex].edges.filter((edgeId) => caravanEdges.has(edgeId)).length >= 2 ? 1 : 0), 0) + player.development.filter((card) => card.type === "victory_point").length + (player.progressCards ?? []).filter((card) => card.victoryPoint).length + (player.scenarioVP ?? 0) + (state.expansions.cities_knights?.merchant?.playerId === player.id ? 1 : 0) + (isRivers(state) && state.expansions.traders_barbarians.wealthiestId === player.id ? 1 : 0) - (isRivers(state) && state.expansions.traders_barbarians.poorIds?.includes(player.id) ? 2 : 0);
   if (state.awardHolders.road !== null) playerById(state, state.awardHolders.road).points += 2;
   if (state.awardHolders.army !== null) playerById(state, state.awardHolders.army).points += 2;
 }
 
 function roadLength(state, player) {
   const owned = [...player.roads.map((edgeId) => ({ edgeId, type: "road" })), ...(player.bridges ?? []).map((edgeId) => ({ edgeId, type: "road" })), ...(player.ships ?? []).map((ship) => ({ edgeId: ship.edge, type: "ship" }))];
+  const camelEdges = new Set(isCaravans(state) ? state.expansions.traders_barbarians.caravanRoutes.flatMap((route) => route.edges) : []);
   let best = 0;
-  function walk(vertexId, used, lastType) {
-    if (used.size > best) best = used.size;
+  function walk(vertexId, used, lastType, length) {
+    if (length > best) best = length;
     const building = structureAt(state, vertexId);
     const knight = state.players.flatMap((entry) => (entry.knights ?? []).map((unit) => ({ ...unit, playerId: entry.id }))).find((unit) => unit.vertex === vertexId);
     if (building && building.playerId !== player.id) return;
@@ -408,10 +499,10 @@ function roadLength(state, player) {
       if (!edge || !state.board.vertices[vertexId].edges.includes(edgeId) || used.has(edgeId)) continue;
       if (lastType && lastType !== type && building?.playerId !== player.id) continue;
       const next = edge.a === vertexId ? edge.b : edge.a;
-      used.add(edgeId); walk(next, used, type); used.delete(edgeId);
+      used.add(edgeId); walk(next, used, type, length + 1 + Number(camelEdges.has(edgeId))); used.delete(edgeId);
     }
   }
-  for (const { edgeId, type } of owned) { const edge = state.board.edges[edgeId]; walk(edge.a, new Set([edgeId]), type); walk(edge.b, new Set([edgeId]), type); }
+  for (const { edgeId, type } of owned) { const edge = state.board.edges[edgeId]; const length = 1 + Number(camelEdges.has(edgeId)); walk(edge.a, new Set([edgeId]), type, length); walk(edge.b, new Set([edgeId]), type, length); }
   return best;
 }
 
@@ -886,6 +977,7 @@ function placeSettlement(state, player, vertexId, setup) {
       note(state, `${player.name} founded a settlement on ${islandId} for 2 discovery points.`, "build");
     }
   }
+  if (!setup && isCaravans(state)) player.caravanDue = true;
   if (setup && state.setupIndex >= state.players.length) {
     for (const tileId of state.board.vertices[vertexId].tiles) {
       const resource = RESOURCE_FOR_TERRAIN[state.board.tiles[tileId].terrain];
@@ -1168,7 +1260,12 @@ export function reduceGame(state, action) {
       if (next.phase === "main" && next.dice === null) throw new Error("Roll before building.");
       if (next.phase === "between_build" && next.betweenBuildUsed.includes(playerId)) throw new Error("You already built or passed in this between-turn phase.");
       if (!canPay(player, "settlement")) throw new Error("A settlement costs one lumber, brick, wool, and grain.");
-      placeSettlement(next, player, action.vertexId, false); if (next.phase === "between_build" && next.betweenBuildMode === "single") advanceBetweenBuild(next, playerId); checkVictory(next); break;
+      placeSettlement(next, player, action.vertexId, false);
+      if (next.phase === "between_build" && next.betweenBuildMode === "single") {
+        advanceBetweenBuild(next, playerId);
+        if (player.caravanDue) { player.caravanDue = false; startCaravanVote(next, playerId, { phase: next.phase, currentPlayer: next.currentPlayer }); }
+      }
+      checkVictory(next); break;
     }
     case "build_city": {
       requireTurn(next, playerId); if (!["main", "paired_action", "between_build"].includes(next.phase)) throw new Error("Finish the current table step before building.");
@@ -1178,7 +1275,12 @@ export function reduceGame(state, action) {
       if (!existing) throw new Error("A city upgrades one of your settlements.");
       if (player.pieces.cities >= 4) throw new Error("You have used all four city pieces.");
       if (!canPay(player, "city")) throw new Error("A city costs two grain and three ore.");
-      pay(next, player, COSTS.city); existing.kind = "city"; player.pieces.cities++; player.pieces.settlements--; note(next, `${player.name} upgraded a settlement to a city.`, "build"); if (next.phase === "between_build" && next.betweenBuildMode === "single") advanceBetweenBuild(next, playerId); checkVictory(next); break;
+      pay(next, player, COSTS.city); existing.kind = "city"; player.pieces.cities++; player.pieces.settlements--; if (isCaravans(next)) player.caravanDue = true; note(next, `${player.name} upgraded a settlement to a city.`, "build");
+      if (next.phase === "between_build" && next.betweenBuildMode === "single") {
+        advanceBetweenBuild(next, playerId);
+        if (player.caravanDue) { player.caravanDue = false; startCaravanVote(next, playerId, { phase: next.phase, currentPlayer: next.currentPlayer }); }
+      }
+      checkVictory(next); break;
     }
     case "build_road": {
       requireTurn(next, playerId); if (!["main", "paired_action", "between_build"].includes(next.phase)) throw new Error("Finish the current table step before building.");
@@ -1217,7 +1319,11 @@ export function reduceGame(state, action) {
       if (!card) throw new Error("Choose one of the progress cards in your hand.");
       player.progressCards.splice(player.progressCards.indexOf(card), 1);
       next.progressDecks[card.track]?.unshift(card.name);
-      if (player.progressCards.length <= 4) endTurn(next);
+      if (player.progressCards.length <= 4) {
+        const camelDue = Boolean(player.caravanDue); player.caravanDue = false;
+        endTurn(next);
+        if (camelDue && !next.gameOver) startCaravanVote(next, playerId, { phase: next.phase, currentPlayer: next.currentPlayer });
+      }
       break;
     }
     case "bank_trade": {
@@ -1351,8 +1457,24 @@ export function reduceGame(state, action) {
       if (!tradeTypes.includes(action.give) || !tradeTypes.includes(action.get) || action.give === action.get || !Number.isInteger(giveCount) || !Number.isInteger(getCount) || giveCount < 0 || getCount < 0 || giveCount + getCount === 0) throw new Error("Choose a valid trade offer with at least one card on either side.");
       if (getCardCount(player, action.give) < giveCount) throw new Error("You don't have enough cards to offer that trade.");
       next.offerSequence ??= next.offers.reduce((max, offer) => Math.max(max, Number(offer.id) || 0), 0) + 1;
+      player.lastTradeOfferTurn = next.turn;
       next.offers.push({ id: next.offerSequence++, from: playerId, to: targetId, give: action.give, giveCount: Number(action.giveCount), get: action.get, getCount: Number(action.getCount) });
       note(next, `${player.name} offered ${target.name} a trade.`, "trade"); break;
+    }
+    case "submit_caravan_vote": {
+      if (!isCaravans(next) || next.phase !== "caravan_vote" || next.currentPlayer !== playerId) throw new Error("It is not your caravan vote.");
+      const wool = Number(action.wool ?? 0); const grain = Number(action.grain ?? 0);
+      if (!Number.isInteger(wool) || !Number.isInteger(grain) || wool < 0 || grain < 0 || player.resources.sheep < wool || player.resources.wheat < grain) throw new Error("Bid only wool or grain cards you hold.");
+      const legal = legalCamelPaths(next);
+      const edgeId = Number(action.edgeId);
+      if (!legal.some((candidate) => candidate.edgeId === edgeId)) throw new Error("Choose an open path at the front of a caravan.");
+      removeCards(player, "sheep", wool); removeCards(player, "wheat", grain);
+      const vote = next.expansions.traders_barbarians.caravanVote;
+      vote.bids.push({ playerId, wool, grain, votes: wool + grain, edgeId });
+      vote.index++;
+      if (vote.index >= vote.order.length) finishCaravanVote(next);
+      else next.currentPlayer = vote.order[vote.index];
+      break;
     }
     case "respond_trade": {
       if (next.phase === "paired_action") throw new Error("A paired player may trade with the bank, not another player.");
@@ -1371,11 +1493,19 @@ export function reduceGame(state, action) {
     }
     case "end_turn": {
       requireTurn(next, playerId);
-      if (next.phase === "paired_action") finishPairedAction(next, playerId);
+      if (next.phase === "paired_action") {
+        const camelDue = Boolean(player.caravanDue); player.caravanDue = false;
+        finishPairedAction(next, playerId);
+        if (camelDue && !next.gameOver) startCaravanVote(next, playerId, { phase: next.phase, currentPlayer: next.currentPlayer });
+      }
       else {
         if (next.phase !== "main" || next.dice === null) throw new Error("Resolve the current table step before ending your turn.");
         if (next.extensions.includes("cities_knights") && player.progressCards.length > 4) next.phase = "progress_discard";
-        else endTurn(next);
+        else {
+          const camelDue = Boolean(player.caravanDue); player.caravanDue = false;
+          endTurn(next);
+          if (camelDue && !next.gameOver) startCaravanVote(next, playerId, { phase: next.phase, currentPlayer: next.currentPlayer });
+        }
       }
       break;
     }

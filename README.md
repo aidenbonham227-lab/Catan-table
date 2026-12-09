@@ -16,6 +16,7 @@ GitHub Pages deploys from `main` through `.github/workflows/deploy.yml`.
 - Seafarers mechanics currently include ships, ship movement, gold fields, a pirate, island discovery, and a generated archipelago board. The official scenario boards and all scenario-specific objectives are not implemented.
 - Cities & Knights mechanics currently include the setup city, commodities, city improvements and metropolises, knights, city walls, barbarian attacks, and progress cards. Some knight actions and progress-card edge cases still need work.
 - Traders & Barbarians' Fishermen of Catan is playable with the lake, six numbered fishing grounds, fish-token production and spending, the Old Boot, and supported Seafarers/Cities & Knights combinations. Fish hands cap at seven; an overflow draw offers an optional token replacement on that player's next turn. The Old Boot can be passed during the holder's turn.
+- The Caravans has a playable digital adaptation with generated oasis and camel routes, wool/grain voting, camel settlement bonuses, and doubled Longest Road segments on camel paths. Printed layouts, route merging, and some combination rules remain incomplete.
 - Rivers of Catan has swamps, bridge sites, legal bridge building and Longest Route scoring, setup and river coin rewards, player/bank coin trades, twice-per-turn resource purchases, and Wealthiest/Poor scoring. Its river path is generated for the selected board and does not reproduce the printed scenario layout.
 - Teams and hidden-tile view, configurable house rules and timers, chat, spectators, local save/resume, action replays, sound, colorblind palette, and responsive layout.
 - Custom map editor with shape and size controls, terrain, number, port settings, local map saves, JSON import/export, share links, and a balance estimate.
@@ -23,7 +24,7 @@ GitHub Pages deploys from `main` through `.github/workflows/deploy.yml`.
 
 ## Still in progress
 
-The Caravans, Barbarian Attack, final Traders & Barbarians campaign, and Explorers & Pirates are rule references without playable scenario mechanics yet. Seafarers' eight official scenarios, community-map browsing, several advanced Cities & Knights interactions, exact printed Rivers board layouts, and a dedicated shared online save service also remain incomplete. Module cards label mechanics that are partial or unavailable.
+Barbarian Attack, the final Traders & Barbarians campaign, and Explorers & Pirates are rule references without playable scenario mechanics yet. Seafarers' eight official scenarios, community-map browsing, several advanced Cities & Knights interactions, exact printed Rivers and Caravans board layouts, and a dedicated shared online save service also remain incomplete. Module cards label mechanics that are partial or unavailable.
 
 ## Architecture
 

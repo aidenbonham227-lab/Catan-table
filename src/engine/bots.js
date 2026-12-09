@@ -1,4 +1,4 @@
-import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalRobberTiles, legalPirateTiles, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js";
+import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalRobberTiles, legalPirateTiles, legalCamelPaths, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js";
 
 function cardTotal(player) { return [...RESOURCES, ...COMMODITIES].reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
 function cardCount(player, type) { return RESOURCES.includes(type) ? player.resources[type] : type === "coins" ? player.coins ?? 0 : player.commodities?.[type] ?? 0; }
@@ -94,7 +94,7 @@ function bankTradeForGoal(state, player, goal) {
 }
 
 function playerTradeForGoal(state, player, goal) {
-  if (!goal || state.offers.some((offer) => offer.from === player.id)) return null;
+  if (!goal || state.offers.some((offer) => offer.from === player.id) || player.lastTradeOfferTurn === state.turn) return null;
   const get = Object.entries(goal.cost).filter(([resource, count]) => player.resources[resource] < count)
     .sort((a, b) => (player.resources[a[0]] - a[1]) - (player.resources[b[0]] - b[1]))[0]?.[0];
   if (!get) return null;
@@ -299,6 +299,21 @@ export function chooseBotAction(state, playerId) {
     const victim = state.pendingRobberVictims.map((id) => state.players.find((entry) => entry.id === id)).filter(Boolean)
       .sort((a, b) => cardTotal(b) - cardTotal(a))[0];
     return victim ? { type: "steal_resource", playerId, victimId: victim.id } : null;
+  }
+
+  if (state.phase === "caravan_vote" && state.currentPlayer === playerId) {
+    const paths = legalCamelPaths(state);
+    if (!paths.length) return null;
+    const ownVertices = new Set(player.structures.map((building) => building.vertex));
+    const ownRoutes = new Set([...player.roads, ...(player.bridges ?? [])]);
+    const chosen = paths.map((path) => {
+      const edge = state.board.edges[path.edgeId];
+      const score = Number(ownVertices.has(edge.a) || ownVertices.has(edge.b)) * 4 + Number(ownRoutes.has(path.edgeId)) * 3;
+      return { ...path, score };
+    }).sort((a, b) => b.score - a.score)[0];
+    const wool = player.resources.sheep > 1 ? 1 : 0;
+    const grain = !wool && player.resources.wheat > 1 ? 1 : 0;
+    return { type: "submit_caravan_vote", playerId, edgeId: chosen.edgeId, wool, grain };
   }
 
   if (state.phase === "between_build" && state.currentPlayer === playerId) {
