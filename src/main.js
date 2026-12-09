@@ -1,10 +1,10 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=f1f34a3";
-import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=f1f34a3";
-import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=f1f34a3";
-import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=f1f34a3";
-import { chooseBotAction } from "./engine/bots.js?v=f1f34a3";
-import { runBotSimulation } from "./engine/simulation.js?v=f1f34a3";
-import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=f1f34a3";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261209b";
+import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261209b";
+import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261209b";
+import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261209b";
+import { chooseBotAction } from "./engine/bots.js?v=20261209b";
+import { runBotSimulation } from "./engine/simulation.js?v=20261209b";
+import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261209b";
 
 const app = document.querySelector("#app");
 const statusEl = document.querySelector("#table-status");
@@ -14,6 +14,8 @@ const TABLES_KEY = "catan-table-saves-v1";
 const TABLE_PREFIX = "catan-table-entry-v1:";
 const MAPS_KEY = "catan-table-maps-v1";
 const NAME_KEY = "catan-table-name-v1";
+const MODULES_KEY = "catan-table-modules-v1";
+const SETTINGS_KEY = "catan-table-settings-v1";
 const BEGINNER_TILES = [
   ["forest", 11], ["pasture", 12], ["fields", 9], ["hills", 4], ["forest", 6], ["mountains", 5],
   ["pasture", 10], ["hills", 8], ["fields", 3], ["desert", null], ["forest", 11], ["mountains", 4], ["fields", 8],
@@ -31,9 +33,23 @@ let isOnlineHost = false;
 let lobbySeats = 4;
 let fillOpenSeatsWithBots = true;
 let lobbyGuests = new Map();
-let selectedExtensions = new Set(["core"]);
+function readSelectedExtensions() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(MODULES_KEY) ?? "[]");
+    const playable = new Set(getRuleModules().filter((module) => module.implementation !== "scaffold").map((module) => module.id));
+    return new Set(["core", ...(Array.isArray(saved) ? saved : []).filter((id) => playable.has(id))]);
+  } catch {
+    return new Set(["core"]);
+  }
+}
+let selectedExtensions = readSelectedExtensions();
 let selectedMode = "random";
-let lobbySettings = { target: 10, friendlyRobber: false, balancedDice: false, noEarlySevens: false, discardLimit: 7, tradeRatio: 4, turnTimer: 0, botDifficulty: "normal", setupVariant: "standard", tbScenario: "fishermen" };
+const DEFAULT_LOBBY_SETTINGS = { target: 10, friendlyRobber: false, balancedDice: false, noEarlySevens: false, discardLimit: 7, tradeRatio: 4, turnTimer: 0, botDifficulty: "normal", setupVariant: "standard", tbScenario: "fishermen" };
+function readLobbySettings() {
+  try { return { ...DEFAULT_LOBBY_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") }; }
+  catch { return { ...DEFAULT_LOBBY_SETTINGS }; }
+}
+let lobbySettings = readLobbySettings();
 let buildMode = null;
 let selectedShipEdge = null;
 let selectedKnightSource = null;
@@ -125,6 +141,10 @@ function gameModeLabel() {
   const scenario = gameState?.expansions?.traders_barbarians?.scenario;
   if (scenario) names.push(TB_SCENARIOS.find(([id]) => id === scenario)?.[1] ?? scenario);
   return names.join(" · ") || "CORE GAME";
+}
+function selectedModeSummary() {
+  const names = EXTENSION_GROUPS.filter((group) => selectedExtensions.has(group.id)).map((group) => group.title);
+  return names.length ? names.join(" · ") : "Core game";
 }
 function moduleCard(group) {
   const item = getRuleModules().find((mod) => mod.id === group.id);
@@ -260,7 +280,7 @@ function renderHome() {
   </section>
   <section class="home-secondary">
     <div class="section-intro"><div><div class="eyebrow">PICK YOUR ISLAND</div><h2>One table, many ways to play.</h2></div><div><button class="text-button" data-action="open-tutorial">Take the short tutorial ↗</button><button class="text-button" data-action="open-rules">Browse the rulebook ↗</button></div></div>
-    <div class="module-grid">${modules}</div>${tbScenarioSelector()}<p class="module-selection-hint">Selected game modes are used the next time you start a practice table or host a room. Each module shows its current implementation status.</p>
+    <div class="module-grid">${modules}</div>${tbScenarioSelector()}<p class="module-selection-hint"><strong>Next game:</strong> ${escapeHtml(selectedModeSummary())}. These rules are applied when you start a practice table or host a room. Your selection stays saved on this browser.</p>
     <div class="bottom-tools"><div class="tool-copy"><span class="tool-icon">⌘</span><div><strong>Make the map yours</strong><span>Shape a board, check its balance, then share it with one link.</span></div></div><div class="tool-actions"><button class="button secondary" data-action="open-map">Open map editor</button><button class="button quiet" data-action="open-bots">Bot lab</button><button class="button quiet" data-action="open-rules">How to play</button></div></div>
     <div class="module-note">The rulebook summarizes the named scenarios in our own words and links to official rule PDFs. Core play and parts of Seafarers and Cities & Knights are playable. Fishermen of Catan, generated-map Rivers of Catan, and generated-map Caravans are playable. Barbarian Attack, the final Traders & Barbarians campaign, and Explorers & Pirates remain in progress.</div>
   </section>`;
@@ -305,7 +325,7 @@ function renderLobby() {
       </div><div class="toggle-list">
         ${[["friendlyRobber","Friendly robber","Robber cannot block a settlement owned by someone with 2 or fewer visible VP."],["balancedDice","Balanced dice deck","Draw from a 36-roll deck with standard dice probabilities."],["noEarlySevens","No early 7s","Keep 7s out of the first two rounds."]].map(([key,title,desc]) => `<label class="toggle-row"><span><strong>${title}</strong><small>${desc}</small></span><input type="checkbox" data-setting="${key}" ${lobbySettings[key] ? "checked" : ""}/><i></i></label>`).join("")}
       </div></section></div>
-    <section class="lobby-panel modes-panel"><div class="panel-heading"><div><span class="panel-kicker">03 / RULE MODULES</span><h2>Choose your island</h2></div><span class="selection-note">Modules can be combined</span></div><div class="module-grid compact-grid">${modules}</div>${tbScenarioSelector()}</section>
+    <section class="lobby-panel modes-panel"><div class="panel-heading"><div><span class="panel-kicker">03 / RULE MODULES</span><h2>Choose your island</h2></div><span class="selection-note">Modules can be combined</span></div><div class="module-grid compact-grid">${modules}</div>${tbScenarioSelector()}<p class="module-selection-hint"><strong>Rules for this table:</strong> ${escapeHtml(selectedModeSummary())}. The board, setup, turn actions, and scoring use these modules.</p></section>
     <div class="lobby-footer"><button class="button quiet" data-action="leave-lobby">← Back</button><div class="lobby-bottom-note">${isOnlineHost ? `${players.length} players${botSeats ? ` + ${botSeats} bots` : ""} · ${lobbySeats} seats total` : "You can come back when the game ends."}</div>${isOnlineHost ? `<button class="button primary big" data-action="start-game">Start the table <span>→</span></button>` : `<span class="waiting-pill"><span class="live-dot"></span> Waiting for the host</span>`}</div>
   </section>`;
   if (colorblind) document.body.classList.add("colorblind");
@@ -1014,6 +1034,7 @@ function updateEditor(event) {
     const oldTarget = defaultTargetFor();
     lobbySettings[key] = event.target.type === "checkbox" ? event.target.checked : ["botDifficulty", "setupVariant", "tbScenario"].includes(key) ? event.target.value : Number.parseInt(event.target.value, 10);
     if (key === "tbScenario" && lobbySettings.target === oldTarget) lobbySettings.target = defaultTargetFor();
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(lobbySettings));
     render();
   }
 }
@@ -1030,7 +1051,9 @@ app.addEventListener("click", async (event) => {
     if (!wasSelected && ((id === "seafarers" && selectedExtensions.has("explorers_pirates")) || (id === "explorers_pirates" && selectedExtensions.has("seafarers")))) { toast("Official rules do not combine Seafarers with Explorers & Pirates because their ship rules conflict.", "error"); return; }
     const oldDefaultTarget = defaultTargetFor();
     if (wasSelected) selectedExtensions.delete(id); else selectedExtensions.add(id);
+    localStorage.setItem(MODULES_KEY, JSON.stringify([...selectedExtensions].filter((extension) => extension !== "core")));
     if (lobbySettings.target === oldDefaultTarget) lobbySettings.target = defaultTargetFor();
+    toast(`${wasSelected ? "Removed" : "Added"} ${getRuleModules().find((module) => module.id === id)?.name ?? id} ${wasSelected ? "from" : "to"} the next game.`);
     render(); return;
   }
   switch (action) {
