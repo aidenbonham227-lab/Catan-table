@@ -432,12 +432,16 @@ function renderGame() {
   if (!replayViewing) {
     if (["steal", "steal_pirate"].includes(gameState.phase) && gameState.robberOwner === localPlayerId) modal = { type: "steal" };
     else if (modal?.type === "steal") modal = null;
+    const rewardPlayer = gameState.phase === "progress_choice" ? gameState.pendingDefenseRewards?.[0] : null;
+    if (rewardPlayer === localPlayerId) modal = { type: "defense-progress" };
+    else if (modal?.type === "defense-progress") modal = null;
     const goldChoice = gameState.phase === "gold_choice" ? gameState.pendingGoldChoices[0] : null;
     if (goldChoice?.playerId === localPlayerId) modal = { type: "gold-choice", picks: modal?.type === "gold-choice" ? modal.picks : [] };
     else if (modal?.type === "gold-choice") modal = null;
     if (gameState.phase === "discard" && gameState.pendingDiscards.some((entry) => entry.playerId === localPlayerId)) modal = { type: "discard" };
     else if (modal?.type === "discard") modal = null;
-    if (gameState.phase === "progress_discard" && gameState.currentPlayer === localPlayerId) modal = { type: "progress-discard" };
+    const progressDiscardPlayer = gameState.pendingProgressDiscards?.[0] ?? (gameState.phase === "progress_discard" ? gameState.currentPlayer : null);
+    if (gameState.phase === "progress_discard" && progressDiscardPlayer === localPlayerId) modal = { type: "progress-discard" };
     else if (modal?.type === "progress-discard") modal = null;
     if (!modal && gameState.offers.some((offer) => offer.to === localPlayerId)) modal = { type: "trade" };
   }
@@ -475,7 +479,7 @@ function renderGame() {
   const played = player?.development.filter((card) => card.type !== "victory_point" && card.boughtTurn < gameState.turn) ?? [];
   const chatMessages = chatTeamOnly && gameState.teams && !spectatorMode ? gameState.messages.filter((message) => message.team === player?.team) : gameState.messages.filter((message) => message.team === null);
   const setupCity = setup && gameState.phase === "setup_settlement" && gameState.extensions.includes("cities_knights") && gameState.setupIndex >= gameState.players.length;
-  const nextPhase = setup ? (gameState.phase === "setup_settlement" ? setupCity ? "Choose a city spot" : "Choose a settlement spot" : "Choose a road beside your settlement") : gameState.phase === "caravan_vote" ? `Caravan vote · ${gameState.players.find((entry)=>entry.id===gameState.currentPlayer)?.name ?? "A player"} chooses a path` : pairedAction ? "Paired player action — build or bank trade" : betweenBuild ? "Build one item between turns, or pass" : gameState.phase === "discard" ? "Discard cards, then move the robber" : gameState.phase === "gold_choice" ? "Choose your resource cards from the gold field" : gameState.phase === "move_robber" ? `Move the ${robberChoice === "pirate" ? "pirate to a sea hex" : "robber to a land hex"}` : ["steal", "steal_pirate"].includes(gameState.phase) ? "Choose an adjacent player to rob" : gameState.gameOver ? "The game is complete" : active ? (isRollPhase ? "Your turn — roll the dice" : "Your turn — build, trade, or pass") : `${gameState.players.find((entry)=>entry.id===gameState.currentPlayer)?.name ?? "A player"} is up`;
+  const nextPhase = setup ? (gameState.phase === "setup_settlement" ? setupCity ? "Choose a city spot" : "Choose a settlement spot" : "Choose a road beside your settlement") : gameState.phase === "caravan_vote" ? `Caravan vote · ${gameState.players.find((entry)=>entry.id===gameState.currentPlayer)?.name ?? "A player"} chooses a path` : pairedAction ? "Paired player action — build or bank trade" : betweenBuild ? "Build one item between turns, or pass" : gameState.phase === "discard" ? "Discard cards, then move the robber" : gameState.phase === "gold_choice" ? "Choose your resource cards from the gold field" : gameState.phase === "progress_choice" ? `${gameState.players.find((entry)=>entry.id===gameState.pendingDefenseRewards?.[0])?.name ?? "A player"} chooses a defense reward` : gameState.phase === "progress_discard" && gameState.pendingProgressDiscards?.length ? `${gameState.players.find((entry)=>entry.id===gameState.pendingProgressDiscards[0])?.name ?? "A player"} returns a progress card` : gameState.phase === "move_robber" ? `Move the ${robberChoice === "pirate" ? "pirate to a sea hex" : "robber to a land hex"}` : ["steal", "steal_pirate"].includes(gameState.phase) ? "Choose an adjacent player to rob" : gameState.gameOver ? "The game is complete" : active ? (isRollPhase ? "Your turn — roll the dice" : "Your turn — build, trade, or pass") : `${gameState.players.find((entry)=>entry.id===gameState.currentPlayer)?.name ?? "A player"} is up`;
   const visibleAlerts = gameState.phase === "discard" ? gameState.pendingDiscards.map((entry) => `<span>${escapeHtml(gameState.players[entry.playerId].name)} discards ${entry.count}</span>`).join("") : "";
   const pirateChooser = gameState.phase === "move_robber" && seafarers && gameState.robberOwner === localPlayerId ? `<div class="robber-choice-controls"><span>Move:</span><button class="${robberChoice === "robber" ? "chosen" : ""}" data-action="choose-robber">Robber on land</button><button class="${robberChoice === "pirate" ? "chosen" : ""}" data-action="choose-pirate">Pirate at sea</button></div>` : "";
   const camelVote = gameState.phase === "caravan_vote" ? gameState.expansions.traders_barbarians.caravanVote : null;
@@ -576,7 +580,11 @@ function renderModal() {
     body = progressCardActionForm(card);
   } else if (modal.type === "progress-discard") {
     title = "Return a progress card."; kicker = "FOUR CARD HAND LIMIT";
-    body = `<p class="modal-copy">Choose a card to return to the bottom of its matching deck before ending your turn.</p><div class="card-list">${(myPlayer()?.progressCards ?? []).map((card) => `<div class="dev-card progress-card"><span>✧</span><div><strong>${escapeHtml(PROGRESS_CARD_LABELS[card.name] ?? card.name.replaceAll("_", " "))}</strong><small>${escapeHtml(card.track)}</small></div><button data-action="discard-progress" data-card="${card.name}">Return →</button></div>`).join("")}</div>`;
+    body = `<p class="modal-copy">${gameState.pendingRollResolution ? "You drew a progress card while it was another player's turn. Return one card to the bottom of its matching deck to continue the roll." : "Choose a card to return to the bottom of its matching deck before ending your turn."}</p><div class="card-list">${(myPlayer()?.progressCards ?? []).map((card) => `<div class="dev-card progress-card"><span>✧</span><div><strong>${escapeHtml(PROGRESS_CARD_LABELS[card.name] ?? card.name.replaceAll("_", " "))}</strong><small>${escapeHtml(card.track)}</small></div><button data-action="discard-progress" data-card="${card.name}">Return →</button></div>`).join("")}</div>`;
+  } else if (modal.type === "defense-progress") {
+    title = "Choose a progress card."; kicker = "BARBARIAN DEFENSE REWARD";
+    const available = ["science", "trade", "politics"].filter((track) => gameState.progressDecks[track]?.length);
+    body = `<p class="modal-copy">Your active knights tied for the strongest defense. Choose one progress deck to draw from.</p><div class="resource-choice">${available.map((track) => `<button data-action="choose-defense-progress" data-track="${track}">${escapeHtml(track)}<small>${gameState.progressDecks[track].length} cards</small></button>`).join("")}</div>`;
   } else if (modal.type === "card-pick") {
     title = modal.card === "monopoly" ? "Call a monopoly." : "Choose your resources."; kicker = "PLAY A DEVELOPMENT CARD";
     body = modal.card === "monopoly" ? `<p class="modal-copy">Choose a resource. Each other player gives you every card of that kind.</p><div class="resource-choice">${RESOURCES.map((r) => `<button data-action="confirm-card" data-resource="${r}">${RESOURCE_GLYPHS[r]} ${RESOURCE_LABELS[r]}</button>`).join("")}</div>` : `<p class="modal-copy">Choose two cards to collect from the bank.</p><div class="resource-choice">${RESOURCES.map((r) => `<button data-action="pick-plenty" data-resource="${r}">${RESOURCE_GLYPHS[r]} ${RESOURCE_LABELS[r]} <small>${modal.picks.filter((p)=>p===r).length}</small></button>`).join("")}</div><div class="plenty-actions"><span>${modal.picks.length}/2 selected</span><button class="button primary" data-action="confirm-plenty" ${modal.picks.length === 2 ? "" : "disabled"}>Collect →</button></div>`;
@@ -842,7 +850,7 @@ function scheduleBots() {
   if (peerRoom && !peerRoom.isHost) return;
   const botReply = gameState.offers.find((offer) => gameState.players.find((player) => player.id === offer.to)?.bot);
   const humanTradeOffer = gameState.offers.some((offer) => offer.to === localPlayerId && gameState.players.find((player) => player.id === offer.from)?.bot);
-  const candidate = botReply?.to ?? (gameState.phase === "discard" ? gameState.pendingDiscards.find((entry) => gameState.players.find((player) => player.id === entry.playerId)?.bot)?.playerId : gameState.phase === "gold_choice" ? gameState.pendingGoldChoices[0]?.playerId : (["move_robber", "steal", "steal_pirate"].includes(gameState.phase) ? gameState.robberOwner : gameState.currentPlayer));
+  const candidate = botReply?.to ?? (gameState.phase === "discard" ? gameState.pendingDiscards.find((entry) => gameState.players.find((player) => player.id === entry.playerId)?.bot)?.playerId : gameState.phase === "gold_choice" ? gameState.pendingGoldChoices[0]?.playerId : gameState.phase === "progress_choice" ? gameState.pendingDefenseRewards?.[0] : gameState.phase === "progress_discard" ? (gameState.pendingProgressDiscards?.[0] ?? gameState.currentPlayer) : (["move_robber", "steal", "steal_pirate"].includes(gameState.phase) ? gameState.robberOwner : gameState.currentPlayer));
   if (candidate === undefined || !gameState.players[candidate]?.bot) return;
   botTimer = setTimeout(() => {
     if (!gameState) return;
@@ -1033,6 +1041,7 @@ app.addEventListener("click", async (event) => {
     case "open-progress": modal = { type: "progress" }; render(); break;
     case "select-progress-card": modal = { type: "progress-action", card: button.dataset.card }; render(); break;
     case "discard-progress": perform("discard_progress", { cardName: button.dataset.card }); modal = null; render(); break;
+    case "choose-defense-progress": perform("choose_defense_progress", { track: button.dataset.track }); modal = null; render(); break;
     case "buy-development": perform("buy_development"); break;
     case "end-turn": perform("end_turn"); buildMode = null; break;
     case "pass-between-build": perform("pass_between_build"); buildMode = null; break;

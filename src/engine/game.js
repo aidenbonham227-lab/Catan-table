@@ -264,7 +264,7 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   const state = {
     version: 1, gameId: `${Date.now()}-${Math.random().toString(36).slice(2)}`, rngState, actionHistory: [], offerSequence: 1, players, board: createBoard({ customMap: customMap ?? (extensions.includes("seafarers") ? createSeafarersMap() : null), playerCount: players.length }), settings: options, extensions, expansions: {}, teams: teams || extensions.includes("teams"), fog: null,
     phase: "setup_settlement", setupIndex: 0, setupOrder: [...players.map((p) => p.id), ...players.map((p) => p.id).reverse()], turn: 0, round: 0, currentPlayer: players[0].id,
-    dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 12])), coinBank: 100, barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
+    dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 12])), coinBank: 100, barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], pendingDefenseRewards: [], pendingProgressDiscards: [], pendingRollResolution: null, usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
   };
   createRuleSet(extensions, options).initialize(state);
   initializeFishermen(state);
@@ -643,7 +643,12 @@ function resolveBarbarianAttack(state) {
     const highest = Math.max(...contributions.map((entry) => entry.strength));
     const winners = contributions.filter((entry) => entry.strength === highest && highest > 0);
     if (winners.length === 1) { playerById(state, winners[0].playerId).scenarioVP++; note(state, `${playerById(state, winners[0].playerId).name} earned a defense point.`, "build"); }
-    else if (winners.length > 1) note(state, "The strongest knight forces tied; tied players earn progress cards instead of a defense point.", "system");
+    else if (winners.length > 1) {
+      const start = state.players.findIndex((player) => player.id === state.currentPlayer);
+      const inTurnOrder = Array.from({ length: state.players.length }, (_, offset) => state.players[(start + offset) % state.players.length]);
+      state.pendingDefenseRewards = inTurnOrder.filter((player) => winners.some((winner) => winner.playerId === player.id) && Object.values(state.progressDecks ?? {}).some((deck) => deck.length)).map((player) => player.id);
+      note(state, state.pendingDefenseRewards.length ? "The strongest knight forces tied; each tied player may choose a progress card." : "The strongest knight forces tied, but all progress decks are empty.", "system");
+    }
   }
   state.players.forEach((player) => player.knights.forEach((knight) => { knight.active = false; }));
   state.barbarianPosition = 0;
@@ -862,11 +867,37 @@ function resolveCitiesKnightsEvent(state, eventDie, redDie) {
     const deck = state.progressDecks[eventDie];
     if (!deck?.length) continue;
     const name = deck.pop();
-    if (["printing", "constitution"].includes(name)) { player.scenarioVP++; note(state, `${player.name} gained a hidden progress point.`, "build"); }
-    else if (player.progressCards.length < 4 || player.id === state.currentPlayer) player.progressCards.push({ name, track: eventDie, turn: state.turn });
-    else { deck.unshift(name); }
+    if (["printing", "constitution"].includes(name)) {
+      player.scenarioVP++; note(state, `${player.name} gained a hidden progress point.`, "build");
+      if (player.id === state.currentPlayer) checkVictory(state);
+    } else {
+      player.progressCards.push({ name, track: eventDie, turn: state.turn });
+      if (player.id !== state.currentPlayer && player.progressCards.length > 4) state.pendingProgressDiscards.push(player.id);
+    }
     note(state, `${player.name} drew a ${eventDie} progress card.`, "system");
+    if (state.gameOver) break;
   }
+}
+
+function finishRolledDice(state, total, playerId) {
+  if (state.gameOver) return;
+  state.dice = total; state.lastRoll = total; state.previousDice.push(total); state.previousDice = state.previousDice.slice(-8);
+  if (total === 7) {
+    state.pendingDiscards = state.players.filter((player) => cardTotal(player) > state.settings.discardLimit + (state.extensions.includes("cities_knights") ? player.pieces.cityWalls * 2 : 0)).map((player) => ({ playerId: player.id, count: Math.floor(cardTotal(player) / 2) }));
+    state.robberOwner = playerId; state.robberMovement = "roll";
+    if (state.pendingDiscards.length) { state.phase = "discard"; note(state, "A 7! Players with more than the discard limit must discard half their cards.", "warning"); }
+    else if (state.extensions.includes("cities_knights") && !state.barbarianAttacks) { state.phase = "main"; note(state, "The robber is inactive until the first barbarian attack.", "system"); }
+    else { state.phase = "move_robber"; }
+  } else { state.phase = "main"; production(state, total); }
+}
+
+function resumePendingRoll(state) {
+  const pending = state.pendingRollResolution;
+  if (!pending) return;
+  state.pendingRollResolution = null;
+  if (state.pendingDefenseRewards.length) state.phase = "progress_choice";
+  else if (state.pendingProgressDiscards.length) state.phase = "progress_discard";
+  else finishRolledDice(state, pending.total, pending.playerId);
 }
 
 function nextPlayer(state) {
@@ -1057,6 +1088,9 @@ function finishRobberMove(state, playerId) {
 
 export function reduceGame(state, action) {
   const next = structuredClone(state);
+  next.pendingDefenseRewards ??= [];
+  next.pendingProgressDiscards ??= [];
+  next.pendingRollResolution ??= null;
   const playerId = action.playerId;
   const player = playerById(next, playerId);
   if (!player) throw new Error("That player is not at this table.");
@@ -1187,14 +1221,33 @@ export function reduceGame(state, action) {
         const eventDie = ["ship", "ship", "ship", "science", "trade", "politics"][randomIndex(next, 6)];
         resolveCitiesKnightsEvent(next, eventDie, redDie);
       }
-      next.dice = total; next.lastRoll = total; next.previousDice.push(total); next.previousDice = next.previousDice.slice(-8);
-      if (total === 7) {
-        next.pendingDiscards = next.players.filter((p) => cardTotal(p) > next.settings.discardLimit + (next.extensions.includes("cities_knights") ? p.pieces.cityWalls * 2 : 0)).map((p) => ({ playerId: p.id, count: Math.floor(cardTotal(p) / 2) }));
-        next.robberOwner = playerId; next.robberMovement = "roll";
-        if (next.pendingDiscards.length) { next.phase = "discard"; note(next, "A 7! Players with more than the discard limit must discard half their cards.", "warning"); }
-        else if (next.extensions.includes("cities_knights") && !next.barbarianAttacks) { next.phase = "main"; note(next, "The robber is inactive until the first barbarian attack.", "system"); }
-        else { next.phase = "move_robber"; }
-      } else production(next, total);
+      if (next.gameOver) break;
+      if (next.pendingDefenseRewards.length || next.pendingProgressDiscards.length) {
+        next.pendingRollResolution = { total, playerId };
+        next.phase = next.pendingDefenseRewards.length ? "progress_choice" : "progress_discard";
+      } else finishRolledDice(next, total, playerId);
+      break;
+    }
+    case "choose_defense_progress": {
+      const pendingPlayer = next.pendingDefenseRewards[0];
+      if (next.phase !== "progress_choice" || pendingPlayer !== playerId) throw new Error("Wait for your progress-card choice.");
+      const track = action.track;
+      if (!["science", "trade", "politics"].includes(track) || !next.progressDecks[track]?.length) throw new Error("Choose a progress deck with cards remaining.");
+      const name = next.progressDecks[track].pop();
+      if (["printing", "constitution"].includes(name)) {
+        player.scenarioVP++; note(next, `${player.name} gained a progress point from the defense reward.`, "build");
+        if (player.id === next.currentPlayer) checkVictory(next);
+      } else {
+        player.progressCards.push({ name, track, turn: next.turn });
+        if (player.id !== next.currentPlayer && player.progressCards.length > 4) next.pendingProgressDiscards.push(player.id);
+        note(next, `${player.name} drew a ${track} progress card for the defense reward.`, "system");
+      }
+      next.pendingDefenseRewards.shift();
+      if (!Object.values(next.progressDecks).some((deck) => deck.length)) next.pendingDefenseRewards = [];
+      if (next.gameOver) { next.pendingDefenseRewards = []; next.pendingProgressDiscards = []; next.pendingRollResolution = null; }
+      else if (next.pendingProgressDiscards.length) next.phase = "progress_discard";
+      else if (next.pendingDefenseRewards.length) next.phase = "progress_choice";
+      else resumePendingRoll(next);
       break;
     }
     case "discard": {
@@ -1314,12 +1367,18 @@ export function reduceGame(state, action) {
       note(next, `${player.name} passed on the between-turn build.`); advanceBetweenBuild(next, playerId); break;
     }
     case "discard_progress": {
-      if (next.phase !== "progress_discard" || next.currentPlayer !== playerId) throw new Error("Choose a progress card to discard before ending your turn.");
+      const duringRoll = next.phase === "progress_discard" && next.pendingRollResolution && next.pendingProgressDiscards[0] === playerId;
+      if (!duringRoll && (next.phase !== "progress_discard" || next.currentPlayer !== playerId)) throw new Error("Choose a progress card to discard before ending your turn.");
       const card = player.progressCards.find((entry) => entry.name === action.cardName);
       if (!card) throw new Error("Choose one of the progress cards in your hand.");
       player.progressCards.splice(player.progressCards.indexOf(card), 1);
       next.progressDecks[card.track]?.unshift(card.name);
-      if (player.progressCards.length <= 4) {
+      if (duringRoll) {
+        next.pendingProgressDiscards.shift();
+        if (next.pendingProgressDiscards.length) next.phase = "progress_discard";
+        else if (next.pendingDefenseRewards.length) next.phase = "progress_choice";
+        else resumePendingRoll(next);
+      } else if (player.progressCards.length <= 4) {
         const camelDue = Boolean(player.caravanDue); player.caravanDue = false;
         endTurn(next);
         if (camelDue && !next.gameOver) startCaravanVote(next, playerId, { phase: next.phase, currentPlayer: next.currentPlayer });

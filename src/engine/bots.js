@@ -269,7 +269,11 @@ export function chooseBotAction(state, playerId) {
     if (discard) for (const resource of priority) { const count = Math.min(discard, cardCount(player, resource) - cards[resource]); cards[resource] += count; discard -= count; if (!discard) break; }
     return { type: "discard", playerId, cards };
   }
-  if (state.phase === "progress_discard" && state.currentPlayer === playerId) {
+  if (state.phase === "progress_choice" && state.pendingDefenseRewards?.[0] === playerId) {
+    const track = ["science", "trade", "politics"].find((entry) => state.progressDecks[entry]?.length);
+    return track ? { type: "choose_defense_progress", playerId, track } : null;
+  }
+  if (state.phase === "progress_discard" && (state.currentPlayer === playerId || state.pendingProgressDiscards?.[0] === playerId)) {
     const card = [...player.progressCards].sort((a, b) => Number(a.name === "printing" || a.name === "constitution") - Number(b.name === "printing" || b.name === "constitution"))[0];
     return card ? { type: "discard_progress", playerId, cardName: card.name } : { type: "end_turn", playerId };
   }

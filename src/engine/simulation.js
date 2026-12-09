@@ -18,6 +18,8 @@ export async function runBotSimulation({ games = 3, players = 4, difficulty = "n
       if (botTradeReply) playerId = botTradeReply.to;
       else if (state.phase === "discard") playerId = state.pendingDiscards.find((entry) => state.players.find((player) => player.id === entry.playerId)?.bot)?.playerId;
       else if (state.phase === "gold_choice") playerId = state.pendingGoldChoices[0]?.playerId;
+      else if (state.phase === "progress_choice") playerId = state.pendingDefenseRewards?.[0];
+      else if (state.phase === "progress_discard") playerId = state.pendingProgressDiscards?.[0] ?? state.currentPlayer;
       else playerId = ["move_robber", "steal", "steal_pirate"].includes(state.phase) ? state.robberOwner : state.currentPlayer;
       const action = chooseBotAction(state, playerId);
       if (!action) { stoppedBecause = `No bot action for ${state.phase} (player ${playerId ?? "none"}).`; break; }
