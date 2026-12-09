@@ -569,13 +569,14 @@ function scheduleBots() {
   if (!gameState || gameState.gameOver || !peerRoom?.isHost && screen !== "game") return;
   if (peerRoom && !peerRoom.isHost) return;
   const botReply = gameState.offers.find((offer) => gameState.players.find((player) => player.id === offer.to)?.bot);
+  const humanTradeOffer = gameState.offers.some((offer) => offer.to === localPlayerId && gameState.players.find((player) => player.id === offer.from)?.bot);
   const candidate = botReply?.to ?? (gameState.phase === "discard" ? gameState.pendingDiscards.find((entry) => gameState.players.find((player) => player.id === entry.playerId)?.bot)?.playerId : (["move_robber", "steal"].includes(gameState.phase) ? gameState.robberOwner : gameState.currentPlayer));
   if (candidate === undefined || !gameState.players[candidate]?.bot) return;
   botTimer = setTimeout(() => {
     if (!gameState) return;
     const action = chooseBotAction(gameState, candidate);
     if (action) applyAuthoritative(action);
-  }, 720);
+  }, humanTradeOffer ? 12000 : 720);
 }
 
 function scheduleTurnTimer() {
