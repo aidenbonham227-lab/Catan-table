@@ -15,13 +15,14 @@ GitHub Pages deploys from `main` through `.github/workflows/deploy.yml`.
 - 5–6 player paired action turns and an experimental 7–8 player mode with larger banks, decks, and a one-build between-turn phase. The 7–8 rules are a house variant, not official CATAN rules.
 - Seafarers mechanics currently include ships, ship movement, gold fields, a pirate, island discovery, and a generated archipelago board. The official scenario boards and all scenario-specific objectives are not implemented.
 - Cities & Knights mechanics currently include the setup city, commodities, city improvements and metropolises, knights, city walls, barbarian attacks, and progress cards. Some knight actions and progress-card edge cases still need work.
+- Traders & Barbarians' Fishermen of Catan is playable with the lake, six numbered fishing grounds, fish-token production and spending, the Old Boot, and supported Seafarers/Cities & Knights combinations.
 - Teams and hidden-tile view, configurable house rules and timers, chat, spectators, local save/resume, action replays, sound, colorblind palette, and responsive layout.
 - Custom map editor with shape and size controls, terrain, number, port settings, local map saves, JSON import/export, share links, and a balance estimate.
 - Searchable rule summaries with official rulebook links. The app's summaries are written in original wording; they are not a copy of the full rulebooks.
 
 ## Still in progress
 
-Traders & Barbarians and Explorers & Pirates are listed as rule references but their scenario mechanics are not playable yet. Seafarers' eight official scenarios, community-map browsing, several advanced Cities & Knights interactions, and a dedicated shared online save service also remain incomplete. Module cards label mechanics that are partial or unavailable.
+The other four Traders & Barbarians scenarios and Explorers & Pirates are rule references without playable scenario mechanics yet. Seafarers' eight official scenarios, community-map browsing, several advanced Cities & Knights interactions, and a dedicated shared online save service also remain incomplete. Module cards label mechanics that are partial or unavailable.
 
 ## Architecture
 

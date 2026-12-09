@@ -15,6 +15,7 @@ const PROGRESS_DECKS = {
   trade: ["commercial_harbor", "commercial_harbor", "guild_dues", "guild_dues", ...Array(6).fill("merchant"), "merchant_fleet", "merchant_fleet", ...Array(4).fill("resource_monopoly"), "trade_monopoly", "trade_monopoly"],
   politics: ["diplomacy", "diplomacy", "encouragement", "encouragement", ...Array(3).fill("espionage"), "intrigue", "intrigue", "sabotage", "sabotage", "taxation", "taxation", "treason", "treason", "constitution", "wedding", "wedding"],
 };
+const FISH_GROUND_NUMBERS = [4, 5, 6, 8, 9, 10];
 const IMPROVEMENT_COMMODITY = { science: "paper", trade: "cloth", politics: "coin" };
 function randomIndex(state, length) {
   if (length <= 1) return 0;
@@ -25,7 +26,7 @@ function randomIndex(state, length) {
 function blankResources() { return Object.fromEntries(RESOURCES.map((resource) => [resource, 0])); }
 function blankCommodities() { return Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 0])); }
 function makePlayer(id, name, { bot = false, difficulty = "normal", team = null } = {}) {
-  return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), pieces: { roads: 0, ships: 0, settlements: 0, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], points: 0, bot, difficulty, team };
+  return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), fishTokens: [], oldBoot: false, pieces: { roads: 0, ships: 0, settlements: 0, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], points: 0, bot, difficulty, team };
 }
 const note = (state, text, type = "normal") => { state.log.unshift({ text, type, at: Date.now() }); state.log = state.log.slice(0, 36); };
 const playerById = (state, id) => state.players.find((player) => player.id === id);
@@ -34,6 +35,52 @@ const roadAt = (state, edgeId) => state.players.find((player) => player.roads.in
 const hasResources = (player, cost) => Object.entries(cost).every(([resource, count]) => player.resources[resource] >= count);
 function pay(state, player, cost) { for (const [resource, count] of Object.entries(cost)) { player.resources[resource] -= count; state.bank[resource] += count; } }
 function pipValue(number) { return number ? 6 - Math.abs(7 - number) : 0; }
+
+function isFishermen(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "fishermen"; }
+function initializeFishermen(state) {
+  if (!isFishermen(state)) return;
+  const board = state.board;
+  const centerX = board.vertices.reduce((sum, vertex) => sum + vertex.x, 0) / board.vertices.length;
+  const centerY = board.vertices.reduce((sum, vertex) => sum + vertex.y, 0) / board.vertices.length;
+  const center = board.tiles.filter((tile) => tile.terrain !== "sea").sort((a, b) => Math.hypot(a.x-centerX, a.y-centerY) - Math.hypot(b.x-centerX, b.y-centerY))[0];
+  if (!center) return;
+  const desert = board.tiles.find((tile) => tile.terrain === "desert" && tile.id !== center.id);
+  if (desert) { [center.terrain, desert.terrain] = [desert.terrain, center.terrain]; [center.number, desert.number] = [desert.number, center.number]; }
+  center.terrain = "lake"; center.number = null; center.fishNumbers = [2, 3, 11, 12];
+  board.robber = null;
+  const coastline = board.vertices.filter((vertex) => vertex.tiles.some((id) => board.tiles[id].terrain !== "sea") && vertex.edges.some((id) => board.edges[id].tiles.length === 1))
+    .sort((a,b) => Math.atan2(a.y-centerY,a.x-centerX) - Math.atan2(b.y-centerY,b.x-centerX));
+  board.fishingGrounds = FISH_GROUND_NUMBERS.map((number, index) => {
+    const start = Math.floor(index * coastline.length / FISH_GROUND_NUMBERS.length);
+    return { id: index, number, vertices: [0,1,2].map((step) => coastline[(start + step) % coastline.length]?.id).filter((id) => id !== undefined) };
+  });
+  state.fishDeck = [...Array(11).fill(1), ...Array(10).fill(2), ...Array(8).fill(3), "old_boot"];
+  for (let index = state.fishDeck.length - 1; index > 0; index--) { const swap = randomIndex(state, index + 1); [state.fishDeck[index], state.fishDeck[swap]] = [state.fishDeck[swap], state.fishDeck[index]]; }
+  state.fishDiscard = [];
+  state.expansions.traders_barbarians.fishingGrounds = board.fishingGrounds;
+}
+
+function refillFishDeck(state) {
+  if (state.fishDeck?.length || !state.fishDiscard?.length) return;
+  state.fishDeck = [...state.fishDiscard]; state.fishDiscard = [];
+  for (let index = state.fishDeck.length - 1; index > 0; index--) { const swap = randomIndex(state, index + 1); [state.fishDeck[index], state.fishDeck[swap]] = [state.fishDeck[swap], state.fishDeck[index]]; }
+}
+
+function drawFishToken(state, player) {
+  refillFishDeck(state);
+  if (!state.fishDeck?.length) return null;
+  const token = state.fishDeck.splice(randomIndex(state, state.fishDeck.length), 1)[0];
+  if (token === "old_boot") {
+    if (!state.players.some((entry) => entry.oldBoot)) { player.oldBoot = true; note(state, `${player.name} drew the Old Boot. Their victory target is one point higher until they pass it.`, "warning"); }
+    else state.fishDiscard.push(token);
+    return token;
+  }
+  if (player.fishTokens.length >= 7) {
+    const exchanged = player.fishTokens.shift(); player.fishTokens.push(token); state.fishDeck.push(exchanged);
+    note(state, `${player.name} exchanged a fish token while keeping their hand at seven.`, "system");
+  } else player.fishTokens.push(token);
+  return token;
+}
 
 export function createGame({ names = ["You"], botCount = 3, settings = {}, extensions = ["core"], customMap = null, teams = false, tbScenario } = {}) {
   const rngState = Math.floor(Math.random() * 0x100000000) >>> 0;
@@ -49,6 +96,7 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
     dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 12])), barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
   };
   createRuleSet(extensions, options).initialize(state);
+  initializeFishermen(state);
   if (extensions.includes("cities_knights")) {
     state.board.robber = null;
     if (extensions.includes("seafarers")) state.board.pirate = null;
@@ -292,8 +340,12 @@ function production(state, total) {
   const yielded = Object.fromEntries(state.players.map((player) => [player.id, blankResources()]));
   const commodities = Object.fromEntries(state.players.map((player) => [player.id, blankCommodities()]));
   const goldChoices = Object.fromEntries(state.players.map((player) => [player.id, 0]));
+  const fishChoices = Object.fromEntries(state.players.map((player) => [player.id, 0]));
   const shortages = new Set();
   for (const tile of state.board.tiles) {
+    if (isFishermen(state) && tile.terrain === "lake" && tile.fishNumbers?.includes(total) && tile.id !== state.board.robber) {
+      for (const vertexId of tile.vertices) { const building = structureAt(state, vertexId); if (building) fishChoices[building.playerId] += building.kind === "city" ? 2 : 1; }
+    }
     if (tile.number !== total || tile.id === state.board.robber || tile.terrain === "desert") continue;
     if (tile.terrain === "sea") continue;
     if (tile.terrain === "gold_fields") {
@@ -316,6 +368,9 @@ function production(state, total) {
       }
     }
   }
+  if (isFishermen(state)) for (const ground of state.board.fishingGrounds ?? []) if (ground.number === total) {
+    for (const vertexId of ground.vertices) { const building = structureAt(state, vertexId); if (building) fishChoices[building.playerId] += building.kind === "city" ? 2 : 1; }
+  }
   for (const resource of Object.keys(blankResources())) {
     const wanted = Object.values(yielded).reduce((sum, wallet) => sum + wallet[resource], 0);
     const available = state.bank[resource] ?? 19;
@@ -334,6 +389,19 @@ function production(state, total) {
     return `${player.name} +${cards}`;
   });
   note(state, summary.length ? `Rolled ${total}: ${summary.join(" · ")}.` : `Rolled ${total}: no resources produced.`, "system");
+  if (isFishermen(state)) {
+    const activeIndex = state.players.findIndex((entry) => entry.id === state.currentPlayer);
+    const fishOrder = [...state.players.slice(activeIndex), ...state.players.slice(0, activeIndex)];
+    const fishSummary = [];
+    refillFishDeck(state);
+    const requestedFish = fishOrder.reduce((sum, player) => sum + fishChoices[player.id], 0);
+    if (requestedFish > state.fishDeck.length) note(state, "There were not enough fish tokens for everyone; no fish were drawn.", "system");
+    else for (const player of fishOrder) for (let count = 0; count < fishChoices[player.id]; count++) {
+      const token = drawFishToken(state, player); if (token === null) break;
+      fishSummary.push(player.name);
+    }
+    if (fishSummary.length) note(state, `Fishing produced ${fishSummary.length} token${fishSummary.length === 1 ? "" : "s"} for ${[...new Set(fishSummary)].join(", ")}.`, "trade");
+  }
   if (shortages.size) note(state, `The bank ran short on ${[...shortages].join(" and ")}; nobody received those cards.`, "warning");
   state.pendingGoldChoices = state.players.filter((player) => goldChoices[player.id] > 0).map((player) => ({ playerId: player.id, count: goldChoices[player.id], kind: "gold" }));
   if (state.extensions.includes("cities_knights") && total !== 7) {
@@ -675,10 +743,11 @@ function checkVictory(state) {
   if (state.teams) {
     const teamScores = new Map();
     for (const player of state.players) teamScores.set(player.team, (teamScores.get(player.team) ?? 0) + player.points);
-    const winningTeam = [...teamScores.entries()].find(([, points]) => points >= Number(state.settings.target || 10));
+    const teamBoot = (team) => state.players.some((player) => player.team === team && player.oldBoot);
+    const winningTeam = [...teamScores.entries()].find(([team, points]) => points >= Number(state.settings.target || 10) + Number(teamBoot(team)));
     if (winningTeam) { winner = state.players.find((player) => player.team === winningTeam[0]); winningPoints = winningTeam[1]; }
   } else {
-    winner = state.players.find((player) => player.points >= Number(state.settings.target || 10));
+    winner = state.players.find((player) => player.points >= Number(state.settings.target || 10) + Number(player.oldBoot));
     winningPoints = winner?.points ?? 0;
   }
   if (!winner) return;
@@ -711,6 +780,10 @@ function placeSettlement(state, player, vertexId, setup) {
     for (const tileId of state.board.vertices[vertexId].tiles) {
       const resource = RESOURCE_FOR_TERRAIN[state.board.tiles[tileId].terrain];
       if (resource && state.bank[resource] > 0) { player.resources[resource]++; state.bank[resource]--; }
+    }
+    if (isFishermen(state)) {
+      const touchesFish = (state.board.vertices[vertexId].tiles ?? []).some((tileId) => state.board.tiles[tileId].terrain === "lake") || (state.board.fishingGrounds ?? []).some((ground) => ground.vertices.includes(vertexId));
+      if (touchesFish) drawFishToken(state, player);
     }
   }
   note(state, `${player.name} placed a ${setupCity ? "city" : "settlement"}.`, "build");
@@ -1057,6 +1130,58 @@ export function reduceGame(state, action) {
       if (card.type === "year_of_plenty") { const picks = action.resources ?? []; if (picks.length !== 2 || picks.some((resource) => !RESOURCES.includes(resource))) throw new Error("Choose two resources."); if (picks.some((resource) => next.bank[resource] < 1)) throw new Error("The bank does not have those cards available."); for (const resource of picks) { player.resources[resource]++; next.bank[resource]--; } player.development.splice(player.development.indexOf(card), 1); next.usedDevelopment = true; note(next, `${player.name} played Year of Plenty.`, "build"); }
       if (card.type === "road_building") { player.development.splice(player.development.indexOf(card), 1); next.freeRoads = 2; next.usedDevelopment = true; note(next, `${player.name} played Road Building. Place up to two free roads.`, "build"); }
       break;
+    }
+    case "fish_action": {
+      requireTurn(next, playerId);
+      if (!isFishermen(next) || !["main", "paired_action"].includes(next.phase)) throw new Error("Fish tokens are available in the Fishermen of Catan scenario during your action phase.");
+      const actionName = action.fishAction;
+      const costs = { remove_robber: 2, remove_pirate: 2, steal: 3, resource: 4, road: 5, ship: 5, development: 7 };
+      const cost = costs[actionName];
+      if (!cost || (actionName === "remove_pirate" && !next.extensions.includes("seafarers")) || (actionName === "ship" && !next.extensions.includes("seafarers")) || (actionName === "development" && !next.extensions.includes("cities_knights") && !next.devDeck.length)) throw new Error("That fish-token action is unavailable.");
+      const indexes = action.fishTokenIndexes ?? [];
+      if (!indexes.length || indexes.some((index) => !Number.isInteger(Number(index)) || Number(index) < 0 || Number(index) >= player.fishTokens.length) || new Set(indexes.map(Number)).size !== indexes.length) throw new Error("Select the fish tokens you want to spend.");
+      const spent = indexes.map((index) => player.fishTokens[Number(index)]);
+      if (spent.some((value) => ![1, 2, 3].includes(value)) || spent.reduce((sum, value) => sum + value, 0) < cost) throw new Error(`Select fish tokens worth at least ${cost}.`);
+      if ((actionName === "remove_robber" && next.board.robber === null) || (actionName === "remove_pirate" && next.board.pirate === null)) throw new Error("There is no robber or pirate on the board to remove.");
+      if (actionName === "steal" && !next.players.some((entry) => entry.id !== playerId && cardTotal(entry) > 0)) throw new Error("There are no cards to steal.");
+      if (actionName === "resource" && (!RESOURCES.includes(action.resource) || next.bank[action.resource] < 1)) throw new Error("Choose a basic resource that is available in the bank.");
+      if (actionName === "road" && player.pieces.roads >= 15) throw new Error("You have used all fifteen road pieces.");
+      if (actionName === "ship" && player.pieces.ships >= 15) throw new Error("You have used all fifteen ship pieces.");
+      if (actionName === "development" && next.extensions.includes("cities_knights") && (!PROGRESS_DECKS[action.track] || !next.progressDecks[action.track]?.length || player.progressCards.length >= 4)) throw new Error("Choose a progress deck with cards available and room in your hand.");
+      indexes.map(Number).sort((a,b) => b-a).forEach((index) => player.fishTokens.splice(index, 1));
+      next.fishDiscard.push(...spent);
+      if (actionName === "remove_robber") { next.board.robber = null; note(next, `${player.name} spent ${spent.reduce((sum,value)=>sum+value,0)} fish to chase away the robber.`, "build"); }
+      else if (actionName === "remove_pirate") { next.board.pirate = null; note(next, `${player.name} spent ${spent.reduce((sum,value)=>sum+value,0)} fish to chase away the pirate.`, "build"); }
+      else if (actionName === "steal") {
+        const target = playerById(next, Number(action.targetId));
+        if (!target || target.id === playerId || !cardTotal(target)) throw new Error("Choose another player who has cards.");
+        const types = (next.extensions.includes("cities_knights") ? CARD_TYPES : RESOURCES).flatMap((type) => Array(getCardCount(target, type)).fill(type));
+        const stolen = types[randomIndex(next, types.length)]; removeCards(target, stolen, 1); addCards(player, stolen, 1);
+        note(next, `${player.name} spent fish to take a random card from ${target.name}.`, "trade");
+      } else if (actionName === "resource") {
+        player.resources[action.resource]++; next.bank[action.resource]--;
+        note(next, `${player.name} spent fish to take one ${action.resource} from the bank.`, "trade");
+      } else if (actionName === "road" || actionName === "ship") {
+        next.freeRoads++; note(next, `${player.name} spent fish for one free ${actionName}.`, "build");
+      } else if (actionName === "development") {
+        if (next.extensions.includes("cities_knights")) {
+          const deck = next.progressDecks[action.track]; const name = deck.pop();
+          if (["printing", "constitution"].includes(name)) { player.scenarioVP++; note(next, `${player.name} gained a hidden progress point.`, "build"); }
+          else player.progressCards.push({ name, track: action.track, turn: next.turn });
+          note(next, `${player.name} spent fish to draw a ${action.track} progress card.`, "trade");
+        } else { const type = next.devDeck.pop(); player.development.push({ type, boughtTurn: next.turn }); note(next, `${player.name} spent fish to draw a development card.`, "trade"); }
+      }
+      checkVictory(next); break;
+    }
+    case "pass_old_boot": {
+      requireTurn(next, playerId);
+      if (!isFishermen(next) || next.phase !== "main" || next.dice === null || !player.oldBoot) throw new Error("You may pass the Old Boot only during your rolled turn while you hold it.");
+      const scores = next.players.map((entry) => visibleVictoryPoints(next, entry));
+      const highest = Math.max(...scores); const uniquelyLeading = scores[playerId] === highest && scores.filter((score) => score === highest).length === 1;
+      const targetId = Number(action.targetId); const target = playerById(next, targetId);
+      if (uniquelyLeading || !target || target.id === playerId || visibleVictoryPoints(next, target) < visibleVictoryPoints(next, player)) throw new Error("The Old Boot can go only to a player with at least as many visible points, and its sole leader must keep it.");
+      player.oldBoot = false; target.oldBoot = true;
+      note(next, `${player.name} passed the Old Boot to ${target.name}.`, "trade"); checkVictory(next); break;
     }
     case "offer_trade": {
       requireTurn(next, playerId); if (next.phase !== "main" || next.dice === null) throw new Error("Roll and finish the robber step before trading.");

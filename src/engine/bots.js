@@ -180,6 +180,41 @@ function incomingOfferAction(state, player) {
   return { type: "respond_trade", offerId: offer.id, accept: acceptsTrade(state, player, offer) };
 }
 
+function fishPayment(player, cost) {
+  let best = null;
+  const tokens = player.fishTokens ?? [];
+  for (let mask = 1; mask < (1 << tokens.length); mask++) {
+    const indexes = tokens.map((_, index) => index).filter((index) => mask & (1 << index));
+    const total = indexes.reduce((sum, index) => sum + tokens[index], 0);
+    if (total < cost) continue;
+    if (!best || total < best.total || (total === best.total && indexes.length < best.indexes.length)) best = { indexes, total };
+  }
+  return best?.indexes ?? null;
+}
+
+function fishermenAction(state, player) {
+  if (!state.extensions.includes("traders_barbarians") || state.expansions.traders_barbarians?.scenario !== "fishermen" || !["main", "paired_action"].includes(state.phase)) return null;
+  const goal = currentGoal(state, player);
+  const payment = (cost) => fishPayment(player, cost);
+  const shortage = Object.entries(goal?.cost ?? {}).filter(([resource,count]) => player.resources[resource] < count && state.bank[resource] > 0)
+    .sort((a,b) => (player.resources[a[0]]-a[1])-(player.resources[b[0]]-b[1]))[0]?.[0];
+  if (shortage && payment(4)) return { type: "fish_action", fishAction: "resource", resource: shortage, fishTokenIndexes: payment(4), playerId: player.id };
+  const victims = state.players.filter((entry) => entry.id !== player.id && cardTotal(entry) > 0).sort((a,b) => cardTotal(b)-cardTotal(a));
+  if (victims.length && payment(3) && (player.difficulty !== "easy" || player.fishTokens.reduce((sum,value)=>sum+value,0) > 5)) return { type: "fish_action", fishAction: "steal", targetId: victims[0].id, fishTokenIndexes: payment(3), playerId: player.id };
+  if (state.board.robber !== null && payment(2) && state.board.tiles[state.board.robber]?.vertices.some((vertexId) => player.structures.some((building) => building.vertex === vertexId))) {
+    return { type: "fish_action", fishAction: "remove_robber", fishTokenIndexes: payment(2), playerId: player.id };
+  }
+  if (payment(5) && player.pieces.roads < 15) {
+    const road = roadThatOpensSite(state, player);
+    if (road && (!canPay(player, "road") || player.difficulty === "hard")) return { type: "fish_action", fishAction: "road", fishTokenIndexes: payment(5), playerId: player.id };
+  }
+  if (payment(7) && (state.extensions.includes("cities_knights") ? player.progressCards.length < 4 && ["science","trade","politics"].some((track)=>state.progressDecks[track]?.length) : state.devDeck.length)) {
+    const track = ["science","trade","politics"].find((id)=>state.progressDecks?.[id]?.length);
+    return { type: "fish_action", fishAction: "development", track, fishTokenIndexes: payment(7), playerId: player.id };
+  }
+  return null;
+}
+
 function chooseSetupSpot(state, playerId) {
   const spots = legalVertices(state, playerId, true);
   const ranked = spots.map((vertexId) => ({ vertexId, score: state.board.vertices[vertexId].tiles.reduce((sum, tileId) => {
@@ -259,6 +294,8 @@ export function chooseBotAction(state, playerId) {
     return build ? { ...build, playerId } : { type: "pass_between_build", playerId };
   }
   if (state.phase === "paired_action" && state.currentPlayer === playerId) {
+    const fishAction = fishermenAction(state, player);
+    if (fishAction) return fishAction;
     const build = availableBuilds(state, player).sort((a, b) => b.score - a.score)[0];
     if (build) return { ...build, playerId };
     const trade = bankTradeForGoal(state, player, currentGoal(state, player));
@@ -266,6 +303,14 @@ export function chooseBotAction(state, playerId) {
   }
   if (state.phase === "main" && state.currentPlayer === playerId) {
     if (state.dice === null) return { type: "roll", playerId };
+    if (player.oldBoot) {
+      const visible = (entry) => entry.structures.reduce((sum, building) => sum + (building.kind === "city" ? 2 : 1) + (building.metropolis ? 2 : 0), 0) + (entry.scenarioVP ?? 0) + (state.awardHolders.road === entry.id ? 2 : 0) + (state.awardHolders.army === entry.id ? 2 : 0);
+      const scores = state.players.map(visible); const own = scores[playerId]; const top = Math.max(...scores);
+      const target = state.players.find((entry) => entry.id !== playerId && scores[entry.id] >= own);
+      if (target && !(own === top && scores.filter((score) => score === top).length === 1)) return { type: "pass_old_boot", targetId: target.id, playerId };
+    }
+    const fishAction = fishermenAction(state, player);
+    if (fishAction) return fishAction;
     if (!state.usedDevelopment && state.round > 0) {
       const knight = player.development.find((card) => card.type === "knight" && card.boughtTurn < state.turn);
       if (knight && state.players.some((other) => other.id !== playerId && cardTotal(other) > 0)) return { type: "play_development", playerId, card: "knight" };
