@@ -1,9 +1,11 @@
-import { canPay, COSTS, legalRoads, legalVertices, legalRobberTiles, RESOURCES, RESOURCE_GLYPHS } from "./game.js";
+import { canPay, COSTS, legalRoads, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalRobberTiles, legalPirateTiles, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js";
 
-function cardTotal(player) { return RESOURCES.reduce((sum, resource) => sum + (player.resources[resource] ?? 0), 0); }
+function cardTotal(player) { return [...RESOURCES, ...COMMODITIES].reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
+function cardCount(player, type) { return RESOURCES.includes(type) ? player.resources[type] : player.commodities?.[type] ?? 0; }
 
 function openSettlementSites(state) {
   return state.board.vertices.filter((vertex) => !state.players.some((p) => p.structures.some((building) => building.vertex === vertex.id))
+    && !state.players.some((p) => p.knights?.some((knight) => knight.vertex === vertex.id))
     && !vertex.edges.some((edgeId) => {
       const edge = state.board.edges[edgeId];
       const other = edge.a === vertex.id ? edge.b : edge.a;
@@ -18,8 +20,9 @@ function roadThatOpensSite(state, player) {
     const edge = state.board.edges[edgeId];
     starts.add(edge.a); starts.add(edge.b);
   }
+  for (const knight of player.knights ?? []) starts.add(knight.vertex);
   for (const vertexId of [...starts]) {
-    if (state.players.some((entry) => entry.id !== player.id && entry.structures.some((building) => building.vertex === vertexId))) starts.delete(vertexId);
+    if (state.players.some((entry) => entry.id !== player.id && (entry.structures.some((building) => building.vertex === vertexId) || entry.knights?.some((knight) => knight.vertex === vertexId)))) starts.delete(vertexId);
   }
   const queue = [...starts].map((vertexId) => ({ vertexId, path: [] }));
   const visited = new Map([...starts].map((vertexId) => [vertexId, 0]));
@@ -33,9 +36,12 @@ function roadThatOpensSite(state, player) {
     }
     for (const edgeId of state.board.vertices[current.vertexId].edges) {
       const edge = state.board.edges[edgeId];
+      if (!edge.tiles.some((tileId) => state.board.tiles[tileId].terrain !== "sea")) continue;
       const other = edge.a === current.vertexId ? edge.b : edge.a;
       const owner = state.players.find((entry) => entry.roads.includes(edgeId));
       if (owner && owner.id !== player.id) continue;
+      if (state.players.some((entry) => (entry.ships ?? []).some((ship) => ship.edge === edgeId))) continue;
+      if (state.players.some((entry) => entry.id !== player.id && entry.knights?.some((knight) => knight.vertex === current.vertexId || knight.vertex === (edge.a === current.vertexId ? edge.b : edge.a)))) continue;
       if (!owner && current.path.length >= 15 - player.pieces.roads) continue;
       if (state.players.some((entry) => entry.id !== player.id && entry.structures.some((building) => building.vertex === other))) continue;
       const nextLength = current.path.length + (owner ? 0 : 1);
@@ -131,6 +137,40 @@ function availableBuilds(state, player) {
     candidates.push({ type: "build_road", edgeId: road.edgeId, score: 6 + road.score * 0.05 });
   }
   if (canPay(player, "development") && state.devDeck.length) candidates.push({ type: "buy_development", score: player.difficulty === "hard" ? 7 : 4 });
+  if (state.extensions.includes("cities_knights")) {
+    const basicOnBoard = player.knights.filter((knight) => knight.strength === 1).length;
+    if (player.pieces.knights > 0 && basicOnBoard < 2 && canPay(player, "knight")) {
+      const vertexId = legalKnightVertices(state, player.id).map((id) => ({ id, value: state.board.vertices[id].tiles.reduce((sum, tileId) => sum + (state.board.tiles[tileId].number ? 6 - Math.abs(7 - state.board.tiles[tileId].number) : 0), 0) })).sort((a, b) => b.value - a.value)[0]?.id;
+      if (vertexId !== undefined) candidates.push({ type: "build_knight", vertexId, score: 10 + (state.barbarianPosition >= 4 ? 4 : 0) });
+    }
+    const inactive = player.knights.filter((knight) => !knight.active).sort((a, b) => b.strength - a.strength)[0];
+    if (inactive && canPay(player, "activate_knight")) candidates.push({ type: "activate_knight", vertexId: inactive.vertex, score: state.barbarianPosition >= 3 ? 12 : 7 });
+    if (player.structures.some((building) => building.kind === "city")) for (const [track, commodity] of [["science", "paper"], ["trade", "cloth"], ["politics", "coin"]]) {
+      const level = player.progressTracks[track] ?? 0;
+      if (level < 5 && player.commodities[commodity] >= level + 1 && (level < 3 || player.structures.some((building) => building.kind === "city" && !building.metropolis))) candidates.push({ type: "improve_city", track, score: 7 + level });
+    }
+  }
+  if (state.extensions.includes("seafarers")) {
+    const legal = legalShips(state, player.id);
+    const remote = state.board.tiles.filter((tile) => tile.islandId && !tile.homeIsland);
+    if (legal.length && remote.length && player.pieces.ships < 15 && (canPay(player, "ship") || state.freeRoads > 0)) {
+      const hasRemoteSettlement = player.structures.some((building) => remote.some((tile) => tile.vertices.includes(building.vertex)));
+      if (!hasRemoteSettlement) {
+        const distance = (vertexId) => {
+          const vertex = state.board.vertices[vertexId];
+          return Math.min(...remote.flatMap((tile) => tile.vertices.map((id) => Math.hypot(vertex.x - state.board.vertices[id].x, vertex.y - state.board.vertices[id].y))));
+        };
+        const best = legal.map((edgeId) => {
+          const edge = state.board.edges[edgeId];
+          const landfall = [edge.a, edge.b].some((vertexId) => remote.some((tile) => tile.vertices.includes(vertexId)));
+          return { edgeId, landfall, distance: Math.min(distance(edge.a), distance(edge.b)) };
+        }).sort((a, b) => Number(b.landfall) - Number(a.landfall) || a.distance - b.distance)[0];
+        candidates.push({ type: "build_ship", edgeId: best.edgeId, score: 10 + (best.landfall ? 5 : 0) - best.distance * 0.02 });
+      }
+    }
+    const moves = legalShipMoves(state, player.id);
+    if (moves.length) candidates.push({ ...moves[0], type: "move_ship", score: 5 });
+  }
   return candidates;
 }
 
@@ -166,22 +206,40 @@ export function chooseBotAction(state, playerId) {
   }
   if (state.phase === "discard" && state.pendingDiscards.some((entry) => entry.playerId === playerId)) {
     let discard = state.pendingDiscards.find((entry) => entry.playerId === playerId).count;
-    const cards = Object.fromEntries(RESOURCES.map((resource) => [resource, 0]));
-    const priority = [...RESOURCES].sort((a, b) => {
+    const types = [...RESOURCES, ...COMMODITIES];
+    const cards = Object.fromEntries(types.map((resource) => [resource, 0]));
+    const priority = [...types].sort((a, b) => {
       const needA = currentGoal(state, player)?.cost[a] ?? 0;
       const needB = currentGoal(state, player)?.cost[b] ?? 0;
-      return (player.resources[a] - needA) - (player.resources[b] - needB);
+      return (cardCount(player, a) - needA) - (cardCount(player, b) - needB);
     });
     for (const resource of priority) {
       const reserve = currentGoal(state, player)?.cost[resource] ?? 0;
-      const count = Math.min(discard, Math.max(0, player.resources[resource] - reserve));
+      const count = Math.min(discard, Math.max(0, cardCount(player, resource) - reserve));
       cards[resource] = count; discard -= count;
       if (!discard) break;
     }
-    if (discard) for (const resource of priority) { const count = Math.min(discard, player.resources[resource] - cards[resource]); cards[resource] += count; discard -= count; if (!discard) break; }
+    if (discard) for (const resource of priority) { const count = Math.min(discard, cardCount(player, resource) - cards[resource]); cards[resource] += count; discard -= count; if (!discard) break; }
     return { type: "discard", playerId, cards };
   }
+  if (state.phase === "progress_discard" && state.currentPlayer === playerId) {
+    const card = [...player.progressCards].sort((a, b) => Number(a.name === "printing" || a.name === "constitution") - Number(b.name === "printing" || b.name === "constitution"))[0];
+    return card ? { type: "discard_progress", playerId, cardName: card.name } : { type: "end_turn", playerId };
+  }
+  if (state.phase === "gold_choice" && state.pendingGoldChoices[0]?.playerId === playerId) {
+    const { count } = state.pendingGoldChoices[0];
+    const goal = currentGoal(state, player);
+    const choices = RESOURCES.filter((resource) => state.bank[resource] > 0).sort((a, b) => {
+      const needA = Math.max(0, (goal?.cost[a] ?? 0) - player.resources[a]);
+      const needB = Math.max(0, (goal?.cost[b] ?? 0) - player.resources[b]);
+      return needB - needA || player.resources[a] - player.resources[b];
+    });
+    const picks = [];
+    for (const resource of choices) for (let i = 0; i < Math.min(state.bank[resource], count - picks.length); i++) picks.push(resource);
+    return { type: "choose_gold", playerId, resources: picks };
+  }
   if (state.phase === "move_robber" && state.robberOwner === playerId) {
+    if (state.extensions.includes("seafarers") && state.robberMovement === "roll" && Math.random() < 0.4 && legalPirateTiles(state).length) return { type: "move_pirate", playerId, tileId: legalPirateTiles(state)[0] };
     const legalTiles = new Set(legalRobberTiles(state));
     const options = state.board.tiles.filter((tile) => legalTiles.has(tile.id)).map((tile) => {
       const victims = [...new Set(tile.vertices.map((vertexId) => state.players.find((p) => p.structures.some((building) => building.vertex === vertexId))?.id).filter((id) => id !== undefined && id !== playerId))];
@@ -190,7 +248,7 @@ export function chooseBotAction(state, playerId) {
     }).sort((a, b) => b.score - a.score);
     return options[0] ? { type: "move_robber", playerId, tileId: options[0].tile.id } : null;
   }
-  if (state.phase === "steal" && state.robberOwner === playerId) {
+  if (["steal", "steal_pirate"].includes(state.phase) && state.robberOwner === playerId) {
     const victim = state.pendingRobberVictims.map((id) => state.players.find((entry) => entry.id === id)).filter(Boolean)
       .sort((a, b) => cardTotal(b) - cardTotal(a))[0];
     return victim ? { type: "steal_resource", playerId, victimId: victim.id } : null;

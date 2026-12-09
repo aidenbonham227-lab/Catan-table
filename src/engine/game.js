@@ -1,17 +1,31 @@
-import { createBoard, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js";
+import { createBoard, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js";
 import { createRuleSet } from "./rules.js";
 
 export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"];
 export const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
-export const COSTS = { road: { wood: 1, brick: 1 }, settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 }, city: { wheat: 2, ore: 3 }, development: { sheep: 1, wheat: 1, ore: 1 }, knight: { sheep: 1, ore: 1 }, activate_knight: { wheat: 1 } };
+export const COMMODITIES = ["paper", "cloth", "coin"];
+export const CARD_TYPES = [...RESOURCES, ...COMMODITIES];
+export const COSTS = { road: { wood: 1, brick: 1 }, ship: { wood: 1, sheep: 1 }, settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 }, city: { wheat: 2, ore: 3 }, development: { sheep: 1, wheat: 1, ore: 1 }, knight: { sheep: 1, ore: 1 }, activate_knight: { wheat: 1 } };
 export const RESOURCE_GLYPHS = { wood: "♣", brick: "▰", sheep: "❋", wheat: "✳", ore: "◆" };
 export const CARD_NAMES = { knight: "Knight", victory_point: "Victory point", monopoly: "Monopoly", year_of_plenty: "Year of plenty", road_building: "Road building" };
 const DEVELOPMENT_DECK = [...Array(14).fill("knight"), ...Array(5).fill("victory_point"), ...Array(2).fill("monopoly"), ...Array(2).fill("year_of_plenty"), ...Array(2).fill("road_building")];
 const DEFAULT_SETTINGS = { target: 10, friendlyRobber: false, balancedDice: false, noEarlySevens: false, discardLimit: 7, tradeRatio: 4, turnTimer: 0, botDifficulty: "normal", setupVariant: "standard" };
+const PROGRESS_DECKS = {
+  science: ["alchemy", "alchemy", "crane", "crane", "engineering", "invention", "invention", "irrigation", "irrigation", "medicine", "medicine", "mining", "mining", "road_building", "road_building", "smithing", "smithing", "printing"],
+  trade: ["commercial_harbor", "commercial_harbor", "guild_dues", "guild_dues", ...Array(6).fill("merchant"), "merchant_fleet", "merchant_fleet", ...Array(4).fill("resource_monopoly"), "trade_monopoly", "trade_monopoly"],
+  politics: ["diplomacy", "diplomacy", "encouragement", "encouragement", ...Array(3).fill("espionage"), "intrigue", "intrigue", "sabotage", "sabotage", "taxation", "taxation", "treason", "treason", "constitution", "wedding", "wedding"],
+};
+const IMPROVEMENT_COMMODITY = { science: "paper", trade: "cloth", politics: "coin" };
+function randomIndex(state, length) {
+  if (length <= 1) return 0;
+  state.rngState = (Math.imul(state.rngState >>> 0, 1664525) + 1013904223) >>> 0;
+  return Math.floor((state.rngState / 0x100000000) * length);
+}
 
 function blankResources() { return Object.fromEntries(RESOURCES.map((resource) => [resource, 0])); }
+function blankCommodities() { return Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 0])); }
 function makePlayer(id, name, { bot = false, difficulty = "normal", team = null } = {}) {
-  return { id, name, color: COLORS[id], resources: blankResources(), pieces: { roads: 0, settlements: 0, cities: 0, knights: 6 }, structures: [], roads: [], knights: [], development: [], playedKnights: 0, points: 0, bot, difficulty, team };
+  return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), pieces: { roads: 0, ships: 0, settlements: 0, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], points: 0, bot, difficulty, team };
 }
 const note = (state, text, type = "normal") => { state.log.unshift({ text, type, at: Date.now() }); state.log = state.log.slice(0, 36); };
 const playerById = (state, id) => state.players.find((player) => player.id === id);
@@ -22,35 +36,44 @@ function pay(state, player, cost) { for (const [resource, count] of Object.entri
 function pipValue(number) { return number ? 6 - Math.abs(7 - number) : 0; }
 
 export function createGame({ names = ["You"], botCount = 3, settings = {}, extensions = ["core"], customMap = null, teams = false, tbScenario } = {}) {
-  const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? (extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target), tbScenario };
+  const rngState = Math.floor(Math.random() * 0x100000000) >>> 0;
+  const defaultTarget = extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : 14) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
+  const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? defaultTarget, tbScenario: tbScenario ?? settings.tbScenario ?? "fishermen" };
   const players = names.map((name, index) => makePlayer(index, name || `Player ${index + 1}`));
   const desired = Math.min(8, Math.max(players.length, names.length + botCount));
   while (players.length < desired) players.push(makePlayer(players.length, `Bot ${players.length}`, { bot: true, difficulty: options.botDifficulty }));
   if (teams && !extensions.includes("teams")) extensions = [...extensions, "teams"];
   const state = {
-    version: 1, gameId: `${Date.now()}-${Math.random().toString(36).slice(2)}`, players, board: createBoard({ customMap, playerCount: players.length }), settings: options, extensions, expansions: {}, teams: teams || extensions.includes("teams"), fog: null,
+    version: 1, gameId: `${Date.now()}-${Math.random().toString(36).slice(2)}`, rngState, actionHistory: [], offerSequence: 1, players, board: createBoard({ customMap: customMap ?? (extensions.includes("seafarers") ? createSeafarersMap() : null), playerCount: players.length }), settings: options, extensions, expansions: {}, teams: teams || extensions.includes("teams"), fog: null,
     phase: "setup_settlement", setupIndex: 0, setupOrder: [...players.map((p) => p.id), ...players.map((p) => p.id).reverse()], turn: 0, round: 0, currentPlayer: players[0].id,
-    dice: null, diceDeck: createDiceDeck(), devDeck: extensions.includes("cities_knights") ? [] : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
+    dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 12])), barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
   };
   createRuleSet(extensions, options).initialize(state);
+  if (extensions.includes("cities_knights")) {
+    state.board.robber = null;
+    if (extensions.includes("seafarers")) state.board.pirate = null;
+    state.progressDecks = Object.fromEntries(Object.entries(PROGRESS_DECKS).map(([track, cards]) => [track, shuffle(cards)]));
+    state.expansions.cities_knights.metropolises = { science: null, trade: null, politics: null };
+  }
   if (options.setupVariant === "quick") {
     for (const playerId of state.setupOrder) {
       const player = playerById(state, playerId);
       state.currentPlayer = playerId;
       const spots = legalVertices(state, playerId, true).map((vertexId) => ({ vertexId, score: state.board.vertices[vertexId].tiles.reduce((sum, tileId) => sum + pipValue(state.board.tiles[tileId].number), 0) })).sort((a, b) => b.score - a.score);
-      const chosen = spots[Math.floor(Math.random() * Math.min(3, spots.length))];
+      const chosen = spots[randomIndex(state, Math.min(3, spots.length))];
       if (!chosen) throw new Error("The board ran out of legal setup spots.");
       placeSettlement(state, player, chosen.vertexId, true);
       state.lastSetupVertex = chosen.vertexId;
       const roads = legalRoads(state, playerId, chosen.vertexId);
       if (!roads.length) throw new Error("The board ran out of legal setup roads.");
-      placeRoad(state, player, roads[Math.floor(Math.random() * roads.length)], true);
+      placeRoad(state, player, roads[randomIndex(state, roads.length)], true);
       state.setupIndex++;
     }
     state.phase = "main"; state.setupIndex = state.setupOrder.length; state.turn = 0; state.round = 0; state.currentPlayer = state.players[0].id;
     note(state, "Quick setup is complete. Roll to begin the game.", "system");
   }
   note(state, `A new table is ready for ${players.length} players.`, "system");
+  state.replayStart = structuredClone(state);
   return state;
 }
 
@@ -67,14 +90,18 @@ export function legalVertices(state, playerId, setup = false) {
   if (!player) return [];
   if (!setup && player.pieces.settlements >= 5) return [];
   return state.board.vertices.filter((vertex) => {
-    if (structureAt(state, vertex.id)) return false;
+    const landTiles = vertex.tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.terrain !== "sea");
+    if (!landTiles.length) return false;
+    if (setup && state.extensions.includes("seafarers") && !landTiles.some((tile) => tile.homeIsland)) return false;
+    if (structureAt(state, vertex.id) || state.players.some((entry) => (entry.knights ?? []).some((knight) => knight.vertex === vertex.id))) return false;
     if (vertex.edges.some((edgeId) => {
       const edge = state.board.edges[edgeId];
       const other = edge.a === vertex.id ? edge.b : edge.a;
       return !!structureAt(state, other);
     })) return false;
     if (setup) return true;
-    return vertex.edges.some((edgeId) => player.roads.includes(edgeId));
+    return vertex.edges.some((edgeId) => player.roads.includes(edgeId)
+      || (state.extensions.includes("seafarers") && (player.ships ?? []).some((ship) => ship.edge === edgeId)));
   }).map((vertex) => vertex.id);
 }
 
@@ -86,13 +113,40 @@ export function legalKnightVertices(state, playerId) {
     && vertex.edges.some((edgeId) => player.roads.includes(edgeId))).map((vertex) => vertex.id);
 }
 
+export function legalKnightMoves(state, playerId, fromVertex = null) {
+  const player = playerById(state, playerId);
+  if (!player || !state.extensions.includes("cities_knights")) return [];
+  const knights = player.knights.filter((knight) => knight.active && knight.activatedTurn < state.turn && knight.actedTurn !== state.turn && (fromVertex === null || knight.vertex === fromVertex));
+  const output = [];
+  for (const knight of knights) {
+    const reachable = new Set([knight.vertex]); const queue = [knight.vertex];
+    while (queue.length) {
+      const current = queue.shift();
+      const blocked = current !== knight.vertex && (state.players.some((entry) => entry.structures.some((building) => building.vertex === current)) || state.players.some((entry) => entry.knights.some((unit) => unit.vertex === current)));
+      if (blocked) continue;
+      for (const edgeId of state.board.vertices[current]?.edges ?? []) {
+        if (!player.roads.includes(edgeId)) continue;
+        const edge = state.board.edges[edgeId]; const next = edge.a === current ? edge.b : edge.a;
+        if (reachable.has(next)) continue;
+        reachable.add(next); queue.push(next);
+      }
+    }
+    for (const vertexId of reachable) {
+      if (vertexId === knight.vertex || structureAt(state, vertexId) || state.players.some((entry) => entry.knights.some((unit) => unit.vertex === vertexId))) continue;
+      if (state.board.vertices[vertexId]?.edges.some((edgeId) => player.roads.includes(edgeId))) output.push({ fromVertex: knight.vertex, toVertex: vertexId });
+    }
+  }
+  return output;
+}
+
 function visibleVictoryPoints(state, player) {
-  const buildings = player.structures.reduce((sum, item) => sum + (item.kind === "city" ? 2 : 1), 0);
-  return buildings + (state.awardHolders.road === player.id ? 2 : 0) + (state.awardHolders.army === player.id ? 2 : 0);
+  const buildings = player.structures.reduce((sum, item) => sum + (item.kind === "city" ? 2 : 1) + (item.metropolis ? 2 : 0), 0);
+  return buildings + (player.scenarioVP ?? 0) + (state.awardHolders.road === player.id ? 2 : 0) + (state.awardHolders.army === player.id ? 2 : 0);
 }
 
 export function legalRobberTiles(state) {
-  const candidates = state.board.tiles.filter((tile) => tile.id !== state.board.robber);
+  if (state.extensions.includes("cities_knights") && !state.barbarianAttacks) return [];
+  const candidates = state.board.tiles.filter((tile) => tile.id !== state.board.robber && tile.terrain !== "sea");
   if (!state.settings.friendlyRobber) return candidates.map((tile) => tile.id);
   const safe = candidates.filter((tile) => tile.vertices.every((vertexId) => {
     const ownerId = structureAt(state, vertexId)?.playerId;
@@ -104,42 +158,106 @@ export function legalRobberTiles(state) {
   return desert ? [desert.id] : candidates.map((tile) => tile.id);
 }
 
+export function legalPirateTiles(state) {
+  return state.board.tiles.filter((tile) => tile.terrain === "sea" && tile.id !== state.board.pirate).map((tile) => tile.id);
+}
+
 export function legalRoads(state, playerId, setupVertex = null) {
   const player = playerById(state, playerId);
   if (!player || player.pieces.roads >= 15) return [];
   return state.board.edges.filter((edge) => {
     if (roadAt(state, edge.id)) return false;
+    if (!edge.tiles.some((tileId) => state.board.tiles[tileId].terrain !== "sea")) return false;
+    if (state.players.some((entry) => (entry.ships ?? []).some((ship) => ship.edge === edge.id))) return false;
     if (setupVertex !== null) return edge.a === setupVertex || edge.b === setupVertex;
+    if (state.players.some((entry) => entry.id !== playerId && (entry.knights ?? []).some((knight) => knight.vertex === edge.a || knight.vertex === edge.b))) return false;
     const endpoints = [edge.a, edge.b];
     return endpoints.some((vertexId) => {
       const building = structureAt(state, vertexId);
       if (building) return building.playerId === playerId;
+      const knightOwner = state.players.find((entry) => entry.knights?.some((knight) => knight.vertex === vertexId));
+      if (knightOwner) return knightOwner.id === playerId;
       return state.board.vertices[vertexId].edges.some((edgeId) => player.roads.includes(edgeId));
     });
   }).map((edge) => edge.id);
 }
 
+export function legalShips(state, playerId, ignoreEdge = null) {
+  const player = playerById(state, playerId);
+  if (!player || (player.pieces.ships >= 15 && ignoreEdge === null) || !state.extensions.includes("seafarers")) return [];
+  const ownShips = (player.ships ?? []).filter((ship) => ship.edge !== ignoreEdge);
+  return state.board.edges.filter((edge) => {
+    if (edge.id === ignoreEdge) return false;
+    if (!edge.tiles.some((tileId) => state.board.tiles[tileId].terrain === "sea")) return false;
+    if (roadAt(state, edge.id) || state.players.some((entry) => (entry.ships ?? []).some((ship) => ship.edge === edge.id && !(entry.id === playerId && edge.id === ignoreEdge)))) return false;
+    if (edge.tiles.some((tileId) => tileId === state.board.pirate && state.board.tiles[tileId].terrain === "sea")) return false;
+    return [edge.a, edge.b].some((vertexId) => {
+      const building = structureAt(state, vertexId);
+      if (building) return building.playerId === playerId;
+      return ownShips.some((ship) => {
+        const adjoining = state.board.edges[ship.edge];
+        return adjoining && (adjoining.a === vertexId || adjoining.b === vertexId);
+      });
+    });
+  }).map((edge) => edge.id);
+}
+
+export function legalShipMoves(state, playerId) {
+  const player = playerById(state, playerId);
+  if (!player || !state.extensions.includes("seafarers") || player.shipMoveTurn === state.turn) return [];
+  return (player.ships ?? []).filter((ship) => ship.builtTurn < state.turn && ship.movedTurn !== state.turn).flatMap((ship) => {
+    const edge = state.board.edges[ship.edge];
+    if (!edge) return [];
+    if (edge.tiles.some((tileId) => tileId === state.board.pirate)) return [];
+    const sides = [edge.a, edge.b].map((start) => {
+      const visited = new Set([start]); const queue = [start];
+      while (queue.length) {
+        const current = queue.shift();
+        for (const shipEdgeId of player.ships.map((entry) => entry.edge).filter((id) => id !== ship.edge)) {
+          const adjoining = state.board.edges[shipEdgeId];
+          if (!adjoining || ![adjoining.a, adjoining.b].includes(current)) continue;
+          const other = adjoining.a === current ? adjoining.b : adjoining.a;
+          if (!visited.has(other)) { visited.add(other); queue.push(other); }
+        }
+      }
+      return visited;
+    });
+    const buildingSides = sides.map((vertices) => player.structures.some((building) => vertices.has(building.vertex)));
+    if (buildingSides.every(Boolean)) return [];
+    const openEnd = [edge.a, edge.b].some((vertexId) => {
+      const building = structureAt(state, vertexId);
+      if (building?.playerId === playerId) return false;
+      return !(player.ships ?? []).some((other) => other.edge !== ship.edge && [state.board.edges[other.edge]?.a, state.board.edges[other.edge]?.b].includes(vertexId));
+    });
+    if (!openEnd) return [];
+    return legalShips(state, playerId, ship.edge).map((toEdge) => ({ fromEdge: ship.edge, toEdge }));
+  });
+}
+
 function recalculatePoints(state) {
-  for (const player of state.players) player.points = player.structures.reduce((sum, item) => sum + (item.kind === "city" ? 2 : 1), 0) + player.development.filter((card) => card.type === "victory_point").length;
+  for (const player of state.players) player.points = player.structures.reduce((sum, item) => sum + (item.kind === "city" ? 2 : 1) + (item.metropolis ? 2 : 0), 0) + player.development.filter((card) => card.type === "victory_point").length + (player.progressCards ?? []).filter((card) => card.victoryPoint).length + (player.scenarioVP ?? 0) + (state.expansions.cities_knights?.merchant?.playerId === player.id ? 1 : 0);
   if (state.awardHolders.road !== null) playerById(state, state.awardHolders.road).points += 2;
   if (state.awardHolders.army !== null) playerById(state, state.awardHolders.army).points += 2;
 }
 
 function roadLength(state, player) {
-  const owned = new Set(player.roads);
+  const owned = [...player.roads.map((edgeId) => ({ edgeId, type: "road" })), ...(player.ships ?? []).map((ship) => ({ edgeId: ship.edge, type: "ship" }))];
   let best = 0;
-  function walk(vertexId, used) {
+  function walk(vertexId, used, lastType) {
     if (used.size > best) best = used.size;
     const building = structureAt(state, vertexId);
+    const knight = state.players.flatMap((entry) => (entry.knights ?? []).map((unit) => ({ ...unit, playerId: entry.id }))).find((unit) => unit.vertex === vertexId);
     if (building && building.playerId !== player.id) return;
-    for (const edgeId of state.board.vertices[vertexId].edges) {
-      if (!owned.has(edgeId) || used.has(edgeId)) continue;
+    if (knight && knight.playerId !== player.id) return;
+    for (const { edgeId, type } of owned) {
       const edge = state.board.edges[edgeId];
+      if (!edge || !state.board.vertices[vertexId].edges.includes(edgeId) || used.has(edgeId)) continue;
+      if (lastType && lastType !== type && building?.playerId !== player.id) continue;
       const next = edge.a === vertexId ? edge.b : edge.a;
-      used.add(edgeId); walk(next, used); used.delete(edgeId);
+      used.add(edgeId); walk(next, used, type); used.delete(edgeId);
     }
   }
-  for (const edgeId of owned) { const edge = state.board.edges[edgeId]; walk(edge.a, new Set([edgeId])); walk(edge.b, new Set([edgeId])); }
+  for (const { edgeId, type } of owned) { const edge = state.board.edges[edgeId]; walk(edge.a, new Set([edgeId]), type); walk(edge.b, new Set([edgeId]), type); }
   return best;
 }
 
@@ -150,6 +268,7 @@ function updateAwards(state) {
   else if (roads[0]?.value >= 5 && roads[0].value === roads[1]?.value && roads.some((entry) => entry.id === roadHolder && entry.value === roads[0].value)) state.awardHolders.road = roadHolder;
   else if (roads[0]?.value < 5 || (roads[0]?.value === roads[1]?.value && !roads.some((entry) => entry.id === roadHolder && entry.value === roads[0].value))) state.awardHolders.road = null;
   const armies = state.extensions.includes("cities_knights") ? [] : state.players.map((player) => ({ id: player.id, value: player.playedKnights })).sort((a, b) => b.value - a.value);
+  if (state.extensions.includes("cities_knights")) state.awardHolders.army = null;
   const armyHolder = state.awardHolders.army;
   if (armies[0]?.value >= 3 && (armies.length === 1 || armies[0].value > armies[1].value)) state.awardHolders.army = armies[0].id;
   else if (armies[0]?.value >= 3 && armies[0].value === armies[1]?.value && armies.some((entry) => entry.id === armyHolder && entry.value === armies[0].value)) state.awardHolders.army = armyHolder;
@@ -171,13 +290,30 @@ function portRatio(state, player, resource) {
 
 function production(state, total) {
   const yielded = Object.fromEntries(state.players.map((player) => [player.id, blankResources()]));
+  const commodities = Object.fromEntries(state.players.map((player) => [player.id, blankCommodities()]));
+  const goldChoices = Object.fromEntries(state.players.map((player) => [player.id, 0]));
   const shortages = new Set();
   for (const tile of state.board.tiles) {
     if (tile.number !== total || tile.id === state.board.robber || tile.terrain === "desert") continue;
+    if (tile.terrain === "sea") continue;
+    if (tile.terrain === "gold_fields") {
+      for (const vertexId of tile.vertices) {
+        const building = structureAt(state, vertexId);
+        if (building) goldChoices[building.playerId] += building.kind === "city" ? 2 : 1;
+      }
+      continue;
+    }
     const resource = RESOURCE_FOR_TERRAIN[tile.terrain];
+    if (!resource) continue;
     for (const vertexId of tile.vertices) {
       const building = structureAt(state, vertexId);
-      if (building) yielded[building.playerId][resource] += building.kind === "city" ? 2 : 1;
+      if (building) {
+        if (state.extensions.includes("cities_knights") && building.kind === "city") {
+          const commodity = { forest: "paper", pasture: "cloth", mountains: "coin" }[tile.terrain];
+          if (commodity) { yielded[building.playerId][resource]++; commodities[building.playerId][commodity]++; }
+          else yielded[building.playerId][resource] += 2;
+        } else yielded[building.playerId][resource] += building.kind === "city" ? 2 : 1;
+      }
     }
   }
   for (const resource of Object.keys(blankResources())) {
@@ -187,16 +323,291 @@ function production(state, total) {
     for (const player of state.players) player.resources[resource] += yielded[player.id][resource];
     state.bank[resource] = available - wanted;
   }
+  for (const commodity of COMMODITIES) for (const player of state.players) {
+    const requested = commodities[player.id][commodity];
+    const paid = Math.min(requested, state.commodityBank[commodity] ?? 0);
+    player.commodities[commodity] += paid;
+    state.commodityBank[commodity] = Math.max(0, (state.commodityBank[commodity] ?? 0) - paid);
+  }
   const summary = state.players.filter((player) => Object.values(yielded[player.id]).some(Boolean)).map((player) => {
     const cards = Object.entries(yielded[player.id]).filter(([, count]) => count).map(([resource, count]) => `${count} ${resource}`).join(", ");
     return `${player.name} +${cards}`;
   });
   note(state, summary.length ? `Rolled ${total}: ${summary.join(" · ")}.` : `Rolled ${total}: no resources produced.`, "system");
   if (shortages.size) note(state, `The bank ran short on ${[...shortages].join(" and ")}; nobody received those cards.`, "warning");
+  state.pendingGoldChoices = state.players.filter((player) => goldChoices[player.id] > 0).map((player) => ({ playerId: player.id, count: goldChoices[player.id], kind: "gold" }));
+  if (state.extensions.includes("cities_knights") && total !== 7) {
+    for (const player of state.players) {
+      if ((player.progressTracks.science ?? 0) >= 3 && !Object.values(yielded[player.id]).some(Boolean) && goldChoices[player.id] === 0) state.pendingGoldChoices.push({ playerId: player.id, count: 1, kind: "aqueduct" });
+    }
+  }
+  if (state.pendingGoldChoices.length) { state.phase = "gold_choice"; note(state, "Choose any resource cards earned by gold fields or the Aqueduct ability.", "system"); }
+}
+
+function cardTotal(player) { return CARD_TYPES.reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
+function setCardCount(player, type, value) {
+  if (RESOURCES.includes(type)) player.resources[type] = value;
+  else player.commodities[type] = value;
+}
+function getCardCount(player, type) { return RESOURCES.includes(type) ? player.resources[type] : player.commodities?.[type] ?? 0; }
+function getBankCount(state, type) { return RESOURCES.includes(type) ? state.bank[type] : state.commodityBank?.[type] ?? 0; }
+function changeBankCount(state, type, delta) { if (RESOURCES.includes(type)) state.bank[type] += delta; else state.commodityBank[type] += delta; }
+function removeCards(player, type, count) { setCardCount(player, type, (RESOURCES.includes(type) ? player.resources[type] : player.commodities[type]) - count); }
+function addCards(player, type, count) { setCardCount(player, type, (RESOURCES.includes(type) ? player.resources[type] : player.commodities[type]) + count); }
+
+function resolveBarbarianAttack(state) {
+  const expansion = state.expansions.cities_knights;
+  const cityCount = state.players.reduce((sum, player) => sum + player.structures.filter((building) => building.kind === "city").length + player.structures.filter((building) => building.metropolis).length, 0);
+  const contributions = state.players.map((player) => ({ playerId: player.id, strength: player.knights.filter((knight) => knight.active).reduce((sum, knight) => sum + knight.strength, 0) }));
+  const defenderStrength = contributions.reduce((sum, entry) => sum + entry.strength, 0);
+  note(state, `The barbarians attack: ${cityCount} strength against ${defenderStrength} from active knights.`, "warning");
+  if (defenderStrength < cityCount) {
+    const priority = state.players.map((player, index) => ({ player, contribution: contributions.find((entry) => entry.playerId === player.id).strength, order: (index - state.players.findIndex((entry) => entry.id === state.currentPlayer) + state.players.length) % state.players.length }))
+      .filter(({ player }) => player.structures.some((building) => building.kind === "city" && !building.metropolis)).sort((a, b) => a.contribution - b.contribution || a.order - b.order);
+    const lowest = priority[0]?.contribution;
+    for (const entry of priority.filter((candidate) => candidate.contribution === lowest)) {
+      const victimCity = entry.player.structures.find((building) => building.kind === "city" && !building.metropolis);
+      const hadWall = victimCity.cityWall;
+      victimCity.kind = "settlement";
+      victimCity.cityWall = false;
+      if (hadWall) entry.player.pieces.cityWalls = Math.max(0, entry.player.pieces.cityWalls - 1);
+      entry.player.pieces.cities = Math.max(0, entry.player.pieces.cities - 1);
+      entry.player.pieces.settlements++;
+      note(state, `${entry.player.name} lost a city to the barbarians.`, "warning");
+    }
+  } else {
+    const highest = Math.max(...contributions.map((entry) => entry.strength));
+    const winners = contributions.filter((entry) => entry.strength === highest && highest > 0);
+    if (winners.length === 1) { playerById(state, winners[0].playerId).scenarioVP++; note(state, `${playerById(state, winners[0].playerId).name} earned a defense point.`, "build"); }
+    else if (winners.length > 1) note(state, "The strongest knight forces tied; tied players earn progress cards instead of a defense point.", "system");
+  }
+  state.players.forEach((player) => player.knights.forEach((knight) => { knight.active = false; }));
+  state.barbarianPosition = 0;
+  state.barbarianAttacks++;
+  if (state.barbarianAttacks === 1) {
+    state.board.robber = state.board.tiles.find((tile) => tile.terrain === "desert")?.id ?? null;
+    if (state.extensions.includes("seafarers")) state.board.pirate = state.board.tiles.find((tile) => tile.terrain === "sea")?.id ?? null;
+  }
+  expansion.lastAttack = { cityCount, defenderStrength, contributions };
+}
+
+function assignMetropolis(state, player, track) {
+  const current = state.expansions.cities_knights.metropolises[track];
+  if ((player.progressTracks[track] ?? 0) < 4 || (current && current.level >= player.progressTracks[track])) return;
+  if (current?.playerId === player.id) {
+    current.level = player.progressTracks[track];
+    note(state, `${player.name} secured the ${track} metropolis at level ${current.level}.`, "build");
+    return;
+  }
+  const availableCity = player.structures.find((building) => building.kind === "city" && !building.metropolis);
+  if (!availableCity) throw new Error("Build a city without a metropolis before claiming this one.");
+  if (current) {
+    const previousPlayer = playerById(state, current.playerId);
+    const previousCity = previousPlayer?.structures.find((building) => building.metropolis === track);
+    if (previousCity) previousCity.metropolis = null;
+  }
+  availableCity.metropolis = track;
+  state.expansions.cities_knights.metropolises[track] = { playerId: player.id, level: player.progressTracks[track] };
+  note(state, `${player.name} claimed the ${track} metropolis.`, "build");
+}
+
+function randomCardList(player) {
+  return CARD_TYPES.flatMap((type) => Array.from({ length: getCardCount(player, type) }, () => type));
+}
+
+function transferRandomCards(state, source, destination, count) {
+  const moved = [];
+  for (let i = 0; i < count; i++) {
+    const cards = randomCardList(source);
+    if (!cards.length) break;
+    const type = cards[randomIndex(state, cards.length)];
+    removeCards(source, type, 1); addCards(destination, type, 1); moved.push(type);
+  }
+  return moved;
+}
+
+function playProgressCard(state, player, action) {
+  const card = player.progressCards.find((entry) => entry.name === action.cardName);
+  if (!card) throw new Error("You do not have that progress card.");
+  const early = card.name === "alchemy";
+  if (!(["main", "paired_action"].includes(state.phase)) || (early ? (state.phase !== "main" || state.dice !== null) : (state.phase === "main" && state.dice === null))) throw new Error(early ? "Play Alchemy before rolling." : "Roll before playing a progress card.");
+  const remove = () => { player.progressCards.splice(player.progressCards.indexOf(card), 1); };
+  if (state.phase !== "main" || (early ? state.dice !== null : state.dice === null)) throw new Error(early ? "Play Alchemy before rolling." : "Roll before playing a progress card.");
+  const requireCity = () => { if (!player.structures.some((building) => building.kind === "city")) throw new Error("You need a city to make a city improvement."); };
+  const improve = (track, free = false) => {
+    const commodity = IMPROVEMENT_COMMODITY[track];
+    if (!commodity) throw new Error("Choose an improvement track.");
+    requireCity();
+    const level = player.progressTracks[track] ?? 0; const nextLevel = level + 1;
+    if (level >= 5) throw new Error("That city improvement track is complete.");
+    const metropolis = state.expansions.cities_knights.metropolises[track];
+    if (nextLevel >= 4 && metropolis?.playerId !== player.id && !player.structures.some((building) => building.kind === "city" && !building.metropolis)) throw new Error("Have an available city before reaching a metropolis level.");
+    const cost = Math.max(0, nextLevel - (free ? 1 : 0));
+    if (player.commodities[commodity] < cost) throw new Error(`This improvement costs ${cost} ${commodity}.`);
+    player.commodities[commodity] -= cost; state.commodityBank[commodity] += cost;
+    player.progressTracks[track] = nextLevel; assignMetropolis(state, player, track);
+  };
+  const buildWall = (vertexId, free = false) => {
+    const city = player.structures.find((building) => building.vertex === Number(vertexId) && building.kind === "city" && !building.cityWall);
+    if (!city) throw new Error("Choose one of your cities without a wall.");
+    if (player.pieces.cityWalls >= 3) throw new Error("You can build no more than three city walls.");
+    if (!free && player.resources.brick < 2) throw new Error("A city wall costs two brick.");
+    if (!free) pay(state, player, { brick: 2 });
+    city.cityWall = true; player.pieces.cityWalls++;
+  };
+  switch (card.name) {
+    case "alchemy": {
+      const total = Number(action.total);
+      if (!Number.isInteger(total) || total < 2 || total > 12) throw new Error("Choose a dice total from 2 to 12.");
+      state.forcedDiceTotal = total; note(state, `${player.name} prepared Alchemy for a ${total}.`, "build"); break;
+    }
+    case "crane": improve(action.track, true); note(state, `${player.name} used a Crane to improve ${action.track}.`, "build"); break;
+    case "engineering": buildWall(action.vertexId, true); note(state, `${player.name} built a free city wall.`, "build"); break;
+    case "invention": {
+      const first = state.board.tiles[Number(action.fromTile)]; const second = state.board.tiles[Number(action.toTile)];
+      if (!first || !second || first.id === second.id || [2, 6, 8, 12].includes(first.number) || [2, 6, 8, 12].includes(second.number) || first.number == null || second.number == null) throw new Error("Choose two different numbered land hexes; 2, 6, 8, and 12 cannot move.");
+      [first.number, second.number] = [second.number, first.number]; note(state, `${player.name} swapped two number tokens.`, "build"); break;
+    }
+    case "irrigation":
+    case "mining": {
+      const terrain = card.name === "irrigation" ? "fields" : "mountains"; const resource = card.name === "irrigation" ? "wheat" : "ore";
+      const tileIds = new Set(player.structures.flatMap((building) => state.board.vertices[building.vertex].tiles).filter((tileId) => state.board.tiles[tileId].terrain === terrain));
+      const gained = Math.min(tileIds.size * 2, state.bank[resource]);
+      player.resources[resource] += gained; state.bank[resource] -= gained; note(state, `${player.name} collected ${gained} ${resource} from ${card.name}.`, "trade"); break;
+    }
+    case "medicine": {
+      const building = player.structures.find((entry) => entry.vertex === Number(action.vertexId) && entry.kind === "settlement");
+      if (!building || player.pieces.cities >= 4) throw new Error("Choose one of your settlements to upgrade.");
+      if (player.resources.wheat < 1 || player.resources.ore < 2) throw new Error("Medicine costs one grain and two ore.");
+      pay(state, player, { wheat: 1, ore: 2 }); building.kind = "city"; player.pieces.cities++; player.pieces.settlements--;
+      note(state, `${player.name} upgraded a settlement with Medicine.`, "build"); break;
+    }
+    case "road_building": state.freeRoads += 2; note(state, `${player.name} may build two roads or ships for free.`, "build"); break;
+    case "smithing": {
+      const vertices = [...new Set((action.vertexIds ?? [action.vertexId]).map(Number))].filter(Number.isInteger).slice(0, 2);
+      if (!vertices.length) throw new Error("Choose up to two knights to promote.");
+      for (const vertexId of vertices) {
+        const knight = player.knights.find((entry) => entry.vertex === vertexId);
+        if (!knight || knight.strength >= 3 || (knight.strength === 2 && player.progressTracks.politics < 3) || player.knights.filter((entry) => entry.strength === knight.strength + 1).length >= 2) continue;
+        knight.strength++;
+      }
+      player.knightPromotedTurn = state.turn; note(state, `${player.name} used Smithing to promote knights.`, "build"); break;
+    }
+    case "commercial_harbor": {
+      const target = playerById(state, Number(action.targetId)); const resource = action.resource; const commodity = action.commodity;
+      if (!target || target.id === player.id || !RESOURCES.includes(resource) || !COMMODITIES.includes(commodity) || player.resources[resource] < 1 || target.commodities[commodity] < 1) throw new Error("Choose an opponent with a commodity and one resource to exchange.");
+      player.resources[resource]--; target.resources[resource]++; target.commodities[commodity]--; player.commodities[commodity]++;
+      note(state, `${player.name} exchanged a resource for a commodity using Commercial Harbor.`, "trade"); break;
+    }
+    case "guild_dues":
+    case "espionage": {
+      const target = playerById(state, Number(action.targetId));
+      if (!target || target.id === player.id || (card.name === "guild_dues" ? target.points <= player.points : !target.progressCards.some((entry) => !["printing", "constitution"].includes(entry.name)))) throw new Error("Choose an eligible opponent.");
+      if (card.name === "guild_dues") transferRandomCards(state, target, player, 2);
+      else {
+        const cards = target.progressCards.filter((entry) => !["printing", "constitution"].includes(entry.name));
+        const stolen = cards[randomIndex(state, cards.length)];
+        target.progressCards.splice(target.progressCards.indexOf(stolen), 1); player.progressCards.push(structuredClone(stolen));
+      }
+      note(state, `${player.name} used ${card.name.replaceAll("_", " ")} on ${target.name}.`, "trade"); break;
+    }
+    case "merchant": {
+      const tile = state.board.tiles[Number(action.tileId)];
+      if (!tile || !RESOURCE_FOR_TERRAIN[tile.terrain] || !player.structures.some((building) => state.board.vertices[building.vertex].tiles.includes(tile.id))) throw new Error("Place the merchant on a resource hex next to one of your buildings.");
+      state.expansions.cities_knights.merchant = { playerId: player.id, tileId: tile.id, resource: RESOURCE_FOR_TERRAIN[tile.terrain] };
+      note(state, `${player.name} controls the merchant.`, "build"); break;
+    }
+    case "merchant_fleet": {
+      const type = action.cardType;
+      if (![...RESOURCES, ...COMMODITIES].includes(type)) throw new Error("Choose a resource or commodity for Merchant Fleet.");
+      state.expansions.cities_knights.merchantFleet = { playerId: player.id, type, turn: state.turn }; break;
+    }
+    case "resource_monopoly":
+    case "trade_monopoly": {
+      const type = card.name === "resource_monopoly" ? action.resource : action.commodity;
+      const types = card.name === "resource_monopoly" ? RESOURCES : COMMODITIES;
+      if (!types.includes(type)) throw new Error("Choose the kind of card to collect.");
+      for (const other of state.players) if (other.id !== player.id) {
+        const amount = Math.min(card.name === "resource_monopoly" ? 2 : 1, getCardCount(other, type));
+        removeCards(other, type, amount); addCards(player, type, amount);
+      }
+      note(state, `${player.name} played ${card.name.replaceAll("_", " ")}.`, "trade"); break;
+    }
+    case "encouragement":
+      player.knights.forEach((knight) => { knight.active = true; knight.activatedTurn = state.turn; });
+      note(state, `${player.name} activated all their knights for free.`, "build"); break;
+    case "diplomacy": {
+      const edgeId = Number(action.edgeId); const edge = state.board.edges[edgeId];
+      const owner = state.players.find((entry) => entry.roads.includes(edgeId) || entry.ships.some((ship) => ship.edge === edgeId));
+      if (!edge || !owner) throw new Error("Choose an occupied road or ship edge.");
+      const open = [edge.a, edge.b].some((vertexId) => !owner.structures.some((building) => building.vertex === vertexId) && !owner.knights.some((knight) => knight.vertex === vertexId) && !owner.roads.some((id) => state.board.edges[id].a === vertexId || state.board.edges[id].b === vertexId) && !owner.ships.some((ship) => ship.edge !== edgeId && [state.board.edges[ship.edge].a, state.board.edges[ship.edge].b].includes(vertexId)));
+      if (!open) throw new Error("Choose an open edge at the end of a route.");
+      if (owner.roads.includes(edgeId)) { owner.roads = owner.roads.filter((id) => id !== edgeId); owner.pieces.roads--; if (owner.id === player.id) state.freeRoads++; }
+      else { owner.ships = owner.ships.filter((ship) => ship.edge !== edgeId); owner.pieces.ships = owner.ships.length; if (owner.id === player.id) state.freeRoads++; }
+      updateAwards(state); note(state, `${player.name} used Diplomacy to remove an open route.`, "build"); break;
+    }
+    case "intrigue": {
+      const vertexId = Number(action.vertexId); const owner = state.players.find((entry) => entry.id !== player.id && entry.knights.some((knight) => knight.vertex === vertexId));
+      if (!owner || !player.roads.some((edgeId) => [state.board.edges[edgeId].a, state.board.edges[edgeId].b].includes(vertexId))) throw new Error("Choose an opponent knight beside one of your roads.");
+      const knight = owner.knights.find((entry) => entry.vertex === vertexId); owner.knights.splice(owner.knights.indexOf(knight), 1); owner.pieces.knights++;
+      note(state, `${player.name} displaced an opponent knight with Intrigue.`, "warning"); break;
+    }
+    case "sabotage": {
+      for (const target of state.players.filter((entry) => entry.id !== player.id && entry.points >= player.points)) {
+        let discard = Math.floor(cardTotal(target) / 2);
+        while (discard > 0) { const cards = randomCardList(target); if (!cards.length) break; const type = cards[randomIndex(state, cards.length)]; removeCards(target, type, 1); state.bank[type] !== undefined ? state.bank[type]++ : state.commodityBank[type]++; discard--; }
+      }
+      note(state, `${player.name} played Sabotage.`, "warning"); break;
+    }
+    case "taxation": {
+      const tileId = Number(action.tileId); const tile = state.board.tiles[tileId];
+      if (!tile || !state.barbarianAttacks || tile.terrain === "sea" || tile.id === state.board.robber) throw new Error("Choose a new land hex for the active robber.");
+      state.board.robber = tileId;
+      for (const targetId of new Set(tile.vertices.map((vertexId) => structureAt(state, vertexId)?.playerId).filter((id) => id !== undefined && id !== player.id))) transferRandomCards(state, playerById(state, targetId), player, 1);
+      note(state, `${player.name} moved the robber using Taxation.`, "warning"); break;
+    }
+    case "treason": {
+      const vertexId = Number(action.vertexId); const target = state.players.find((entry) => entry.id !== player.id && entry.knights.some((knight) => knight.vertex === vertexId));
+      if (!target) throw new Error("Choose an opponent knight to remove.");
+      const knight = target.knights.find((entry) => entry.vertex === vertexId); target.knights.splice(target.knights.indexOf(knight), 1); target.pieces.knights++;
+      if (legalKnightVertices(state, player.id).includes(vertexId) && player.pieces.knights > 0 && player.knights.filter((entry) => entry.strength === knight.strength).length < 2) { player.knights.push({ vertex: vertexId, strength: knight.strength, active: knight.active, builtTurn: state.turn }); player.pieces.knights--; }
+      note(state, `${player.name} played Treason against ${target.name}.`, "warning"); break;
+    }
+    case "wedding":
+      for (const target of state.players.filter((entry) => entry.id !== player.id && entry.points > player.points)) transferRandomCards(state, target, player, 2);
+      note(state, `${player.name} played Wedding.`, "trade"); break;
+    default: throw new Error("That progress card is not implemented yet.");
+  }
+  remove();
+  const deck = state.progressDecks[card.track];
+  if (deck) deck.unshift(card.name);
+  checkVictory(state);
+}
+
+function resolveCitiesKnightsEvent(state, eventDie, redDie) {
+  state.eventDie = eventDie;
+  if (eventDie === "ship") {
+    state.barbarianPosition++;
+    if (state.barbarianPosition >= 7) resolveBarbarianAttack(state);
+    return;
+  }
+  const start = state.players.findIndex((player) => player.id === state.currentPlayer);
+  const ordered = Array.from({ length: state.players.length }, (_, offset) => state.players[(start + offset) % state.players.length]);
+  for (const player of ordered) {
+    if ((player.progressTracks[eventDie] ?? 0) < redDie) continue;
+    const deck = state.progressDecks[eventDie];
+    if (!deck?.length) continue;
+    const name = deck.pop();
+    if (["printing", "constitution"].includes(name)) { player.scenarioVP++; note(state, `${player.name} gained a hidden progress point.`, "build"); }
+    else if (player.progressCards.length < 4 || player.id === state.currentPlayer) player.progressCards.push({ name, track: eventDie, turn: state.turn });
+    else { deck.unshift(name); }
+    note(state, `${player.name} drew a ${eventDie} progress card.`, "system");
+  }
 }
 
 function nextPlayer(state) {
   const previousPlayer = state.currentPlayer;
+  if (state.expansions.cities_knights?.merchantFleet?.playerId === previousPlayer) state.expansions.cities_knights.merchantFleet = null;
   const previousIndex = state.players.findIndex((player) => player.id === state.currentPlayer);
   const nextTurnPlayer = state.players[(previousIndex + 1) % state.players.length].id;
   state.turn++;
@@ -289,6 +700,13 @@ function placeSettlement(state, player, vertexId, setup) {
   if (!setup) pay(state, player, COSTS.settlement);
   player.structures.push({ vertex: vertexId, kind: setupCity ? "city" : "settlement" });
   player.pieces[setupCity ? "cities" : "settlements"]++;
+  if (!setup && state.extensions.includes("seafarers")) {
+    const islands = [...new Set(state.board.vertices[vertexId].tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.islandId && !tile.homeIsland).map((tile) => tile.islandId))];
+    for (const islandId of islands) if (!player.discoveredIslands.includes(islandId)) {
+      player.discoveredIslands.push(islandId); player.scenarioVP = (player.scenarioVP ?? 0) + 2;
+      note(state, `${player.name} founded a settlement on ${islandId} for 2 discovery points.`, "build");
+    }
+  }
   if (setup && state.setupIndex >= state.players.length) {
     for (const tileId of state.board.vertices[vertexId].tiles) {
       const resource = RESOURCE_FOR_TERRAIN[state.board.tiles[tileId].terrain];
@@ -312,23 +730,42 @@ function placeRoad(state, player, edgeId, setup) {
   note(state, `${player.name} built a road.`, "build"); updateAwards(state);
 }
 
+function placeShip(state, player, edgeId) {
+  if (!state.extensions.includes("seafarers")) throw new Error("Ships are part of Seafarers.");
+  if (!legalShips(state, player.id).includes(edgeId)) throw new Error("A ship must connect to your roadstead and occupy an open sea edge.");
+  if (state.freeRoads <= 0) {
+    if (!canPay(player, "ship")) throw new Error("A ship costs one lumber and one wool.");
+    pay(state, player, COSTS.ship);
+  }
+  player.ships.push({ edge: edgeId, builtTurn: state.turn });
+  player.pieces.ships = player.ships.length;
+  if (state.freeRoads > 0) state.freeRoads--;
+  note(state, `${player.name} launched a ship.`, "build"); updateAwards(state);
+}
+
 function discardCards(state, player, selection) {
-  const total = Object.values(player.resources).reduce((sum, count) => sum + count, 0);
-  if (total > state.settings.discardLimit) {
+  const total = cardTotal(player);
+  const limit = state.settings.discardLimit + (state.extensions.includes("cities_knights") ? player.pieces.cityWalls * 2 : 0);
+  if (total > limit) {
     const count = Math.floor(total / 2);
     const sum = Object.values(selection).reduce((a, b) => a + Number(b || 0), 0);
-    if (sum !== count || Object.entries(selection).some(([resource, n]) => !RESOURCES.includes(resource) || !Number.isInteger(Number(n)) || Number(n) < 0 || Number(n) > player.resources[resource])) throw new Error(`Discard exactly ${count} cards.`);
-    for (const [resource, n] of Object.entries(selection)) player.resources[resource] -= Number(n || 0);
+    if (sum !== count || Object.entries(selection).some(([resource, n]) => !CARD_TYPES.includes(resource) || !Number.isInteger(Number(n)) || Number(n) < 0 || Number(n) > (RESOURCES.includes(resource) ? player.resources[resource] : player.commodities[resource]))) throw new Error(`Discard exactly ${count} cards.`);
+    for (const [resource, n] of Object.entries(selection)) removeCards(player, resource, Number(n || 0));
     state.pendingDiscards = state.pendingDiscards.filter((entry) => entry.playerId !== player.id);
     note(state, `${player.name} discarded ${count} cards.`, "system");
   }
-  if (!state.pendingDiscards.length) { state.phase = "move_robber"; state.currentPlayer = state.robberOwner; }
+  if (!state.pendingDiscards.length) {
+    state.currentPlayer = state.robberOwner;
+    if (state.extensions.includes("cities_knights") && !state.barbarianAttacks) { state.phase = "main"; note(state, "The robber is inactive until the first barbarian attack.", "system"); }
+    else state.phase = "move_robber";
+  }
 }
 
 function finishRobberMove(state, playerId) {
   state.phase = state.returnPhase ?? "main";
   state.dice = Object.hasOwn(state, "returnDice") ? state.returnDice : 7;
   delete state.returnPhase; delete state.returnDice;
+  delete state.robberMovement;
   state.pendingRobberVictims = [];
   state.currentPlayer = playerId;
 }
@@ -364,6 +801,7 @@ export function reduceGame(state, action) {
       player.knights ??= [];
       player.pieces.knights ??= 6;
       if (player.pieces.knights <= 0) throw new Error("You have no knight pieces left in your supply.");
+      if (player.knights.filter((knight) => knight.strength === 1).length >= 2) throw new Error("You already have both basic knights on the board. Promote one to recruit another.");
       if (!legalKnightVertices(next, playerId).includes(action.vertexId)) throw new Error("Place a knight on a free intersection connected to your road network.");
       if (!canPay(player, "knight")) throw new Error("A basic knight costs one wool and one ore.");
       pay(next, player, COSTS.knight);
@@ -385,24 +823,91 @@ export function reduceGame(state, action) {
       note(next, `${player.name} activated a knight.`, "build");
       break;
     }
+    case "move_knight": {
+      requireTurn(next, playerId);
+      if (!next.extensions.includes("cities_knights") || next.phase !== "main" || next.dice === null) throw new Error("Move knights during your action phase after rolling.");
+      const move = legalKnightMoves(next, playerId, Number(action.fromVertex)).find((entry) => entry.toVertex === Number(action.toVertex));
+      if (!move) throw new Error("An active knight can move along your unblocked road network to an open intersection once per turn.");
+      const knight = player.knights.find((entry) => entry.vertex === move.fromVertex);
+      knight.vertex = move.toVertex; knight.active = false; knight.actedTurn = next.turn;
+      note(next, `${player.name} moved a knight; it is now inactive.`, "build");
+      updateAwards(next); checkVictory(next); break;
+    }
+    case "promote_knight": {
+      requireTurn(next, playerId);
+      if (!next.extensions.includes("cities_knights") || !["main", "paired_action"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Promote knights during your action phase.");
+      if (!action.free && player.knightPromotedTurn === next.turn) throw new Error("You may promote only one knight each turn.");
+      const knight = player.knights.find((entry) => entry.vertex === Number(action.vertexId));
+      if (!knight || knight.strength >= 3) throw new Error("Choose a basic or strong knight to promote.");
+      if (knight.strength === 2 && player.progressTracks.politics < 3) throw new Error("Reach level 3 on Politics before promoting a strong knight.");
+      if (player.knights.filter((entry) => entry.strength === knight.strength + 1).length >= 2) throw new Error("Both knights of that strength are already on the board.");
+      if (!action.free && !canPay(player, "knight")) throw new Error("Promotion costs one wool and one ore.");
+      if (!action.free) pay(next, player, COSTS.knight);
+      knight.strength++; player.knightPromotedTurn = next.turn;
+      note(next, `${player.name} promoted a knight to strength ${knight.strength}.`, "build");
+      break;
+    }
+    case "improve_city": {
+      requireTurn(next, playerId);
+      const track = action.track;
+      if (!next.extensions.includes("cities_knights") || !IMPROVEMENT_COMMODITY[track] || !["main", "paired_action"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("City improvements are available during your action phase.");
+      if (!player.structures.some((building) => building.kind === "city")) throw new Error("You need a city on the board to buy an improvement.");
+      const level = player.progressTracks[track] ?? 0;
+      if (level >= 5) throw new Error("That city improvement track is complete.");
+      const nextLevel = level + 1;
+      const metropolis = next.expansions.cities_knights.metropolises[track];
+      if (nextLevel >= 4 && metropolis?.playerId !== playerId && !player.structures.some((building) => building.kind === "city" && !building.metropolis)) throw new Error("Have an available city before reaching a metropolis level.");
+      const commodity = IMPROVEMENT_COMMODITY[track];
+      if (player.commodities[commodity] < nextLevel) throw new Error(`Level ${nextLevel} costs ${nextLevel} ${commodity}.`);
+      player.commodities[commodity] -= nextLevel; next.commodityBank[commodity] += nextLevel;
+      player.progressTracks[track] = nextLevel;
+      assignMetropolis(next, player, track);
+      note(next, `${player.name} improved ${track} to level ${nextLevel}.`, "build");
+      checkVictory(next); break;
+    }
+    case "build_city_wall": {
+      requireTurn(next, playerId);
+      if (!next.extensions.includes("cities_knights") || !["main", "paired_action"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Build city walls during your action phase.");
+      if (player.pieces.cityWalls >= 3) throw new Error("You can build no more than three city walls.");
+      const city = player.structures.find((building) => building.vertex === Number(action.vertexId) && building.kind === "city" && !building.cityWall);
+      if (!city) throw new Error("Choose a city without a wall.");
+      if (player.resources.brick < 2) throw new Error("A city wall costs two brick.");
+      pay(next, player, { brick: 2 }); city.cityWall = true; player.pieces.cityWalls++;
+      note(next, `${player.name} built a city wall.`, "build"); break;
+    }
+    case "play_progress": {
+      requireTurn(next, playerId);
+      if (!next.extensions.includes("cities_knights")) throw new Error("Progress cards are part of Cities & Knights.");
+      if (next.usedDevelopment && next.phase === "main" && next.dice !== null) throw new Error("A base development card has already been played this turn.");
+      playProgressCard(next, player, action);
+      break;
+    }
     case "roll": {
       requireTurn(next, playerId);
       if (next.phase !== "main" || next.dice !== null) throw new Error("You have already rolled this turn.");
-      let total;
-      if (next.settings.balancedDice) { if (!next.diceDeck.length) next.diceDeck = createDiceDeck(); const randomIndex = Math.floor(Math.random() * next.diceDeck.length); total = next.diceDeck.splice(randomIndex, 1)[0]; }
-      else total = 2 + Math.floor(Math.random() * 6) + Math.floor(Math.random() * 6);
+      let total = next.forcedDiceTotal;
+      if (total !== null && total !== undefined) next.forcedDiceTotal = null;
+      else if (next.settings.balancedDice) { if (!next.diceDeck.length) next.diceDeck = createDiceDeck(); const index = randomIndex(next, next.diceDeck.length); total = next.diceDeck.splice(index, 1)[0]; }
+      else total = 2 + randomIndex(next, 6) + randomIndex(next, 6);
       if (next.settings.noEarlySevens && next.round < 2 && total === 7) {
         if (next.settings.balancedDice) {
           next.diceDeck.push(total);
           const choices = next.diceDeck.map((value, index) => ({ value, index })).filter((entry) => entry.value !== 7);
-          const chosen = choices[Math.floor(Math.random() * choices.length)]; total = next.diceDeck.splice(chosen.index, 1)[0];
-        } else { do { total = 2 + Math.floor(Math.random() * 6) + Math.floor(Math.random() * 6); } while (total === 7); }
+          const chosen = choices[randomIndex(next, choices.length)]; total = next.diceDeck.splice(chosen.index, 1)[0];
+        } else { do { total = 2 + randomIndex(next, 6) + randomIndex(next, 6); } while (total === 7); }
+      }
+      if (next.extensions.includes("cities_knights")) {
+        const pairs = Array.from({ length: 6 }, (_, first) => Array.from({ length: 6 }, (_, second) => [first + 1, second + 1])).flat().filter(([first, second]) => first + second === total);
+        const [redDie] = pairs[randomIndex(next, pairs.length)] ?? [1, 1];
+        const eventDie = ["ship", "ship", "ship", "science", "trade", "politics"][randomIndex(next, 6)];
+        resolveCitiesKnightsEvent(next, eventDie, redDie);
       }
       next.dice = total; next.lastRoll = total; next.previousDice.push(total); next.previousDice = next.previousDice.slice(-8);
       if (total === 7) {
-        next.pendingDiscards = next.players.filter((p) => Object.values(p.resources).reduce((a, b) => a + b, 0) > next.settings.discardLimit).map((p) => ({ playerId: p.id, count: Math.floor(Object.values(p.resources).reduce((a, b) => a + b, 0) / 2) }));
-        next.robberOwner = playerId;
+        next.pendingDiscards = next.players.filter((p) => cardTotal(p) > next.settings.discardLimit + (next.extensions.includes("cities_knights") ? p.pieces.cityWalls * 2 : 0)).map((p) => ({ playerId: p.id, count: Math.floor(cardTotal(p) / 2) }));
+        next.robberOwner = playerId; next.robberMovement = "roll";
         if (next.pendingDiscards.length) { next.phase = "discard"; note(next, "A 7! Players with more than the discard limit must discard half their cards.", "warning"); }
+        else if (next.extensions.includes("cities_knights") && !next.barbarianAttacks) { next.phase = "main"; note(next, "The robber is inactive until the first barbarian attack.", "system"); }
         else { next.phase = "move_robber"; }
       } else production(next, total);
       break;
@@ -410,6 +915,19 @@ export function reduceGame(state, action) {
     case "discard": {
       if (next.phase !== "discard" || !next.pendingDiscards.some((entry) => entry.playerId === playerId)) throw new Error("You do not need to discard now.");
       discardCards(next, player, action.cards ?? {});
+      break;
+    }
+    case "choose_gold": {
+      const pending = next.pendingGoldChoices[0];
+      if (next.phase !== "gold_choice" || !pending || pending.playerId !== playerId) throw new Error("Wait for your gold-field choice.");
+      const picks = action.resources ?? [];
+      const requested = Object.fromEntries(RESOURCES.map((resource) => [resource, picks.filter((entry) => entry === resource).length]));
+      if (picks.length !== pending.count || picks.some((resource) => !RESOURCES.includes(resource))) throw new Error(`Choose exactly ${pending.count} resource card${pending.count === 1 ? "" : "s"}.`);
+      if (Object.entries(requested).some(([resource, count]) => count > (next.bank[resource] ?? 0))) throw new Error("The bank does not have enough of one of those resources.");
+      for (const [resource, count] of Object.entries(requested)) { player.resources[resource] += count; next.bank[resource] -= count; }
+      next.pendingGoldChoices.shift();
+      note(next, `${player.name} chose ${picks.join(" and ")} from the gold fields.`, "trade");
+      if (!next.pendingGoldChoices.length) next.phase = "main";
       break;
     }
     case "move_robber": {
@@ -420,21 +938,34 @@ export function reduceGame(state, action) {
       next.board.robber = Number(action.tileId);
       let victims = [...new Set(next.board.tiles[Number(action.tileId)].vertices.map((vertexId) => structureAt(next, vertexId)?.playerId).filter((id) => id !== undefined && id !== playerId))];
       if (next.settings.friendlyRobber) victims = victims.filter((id) => visibleVictoryPoints(next, playerById(next, id)) > 2);
-      victims = victims.filter((id) => Object.values(playerById(next, id).resources).some((count) => count > 0));
+      victims = victims.filter((id) => cardTotal(playerById(next, id)) > 0);
       next.pendingRobberVictims = victims;
       if (victims.length) { next.phase = "steal"; note(next, `${player.name} moved the robber. Choose an adjacent player to rob.`, "warning"); }
       else { finishRobberMove(next, playerId); note(next, `${player.name} moved the robber.`, "system"); }
       break;
     }
+    case "move_pirate": {
+      if (!next.extensions.includes("seafarers") || next.phase !== "move_robber" || next.robberOwner !== playerId) throw new Error("Move the pirate after the discards are complete.");
+      if (next.robberMovement !== "roll") throw new Error("A Knight card moves the robber, not the pirate.");
+      if (!legalPirateTiles(next).includes(Number(action.tileId))) throw new Error("Choose an open sea hex for the pirate.");
+      next.board.pirate = Number(action.tileId);
+      const tile = next.board.tiles[next.board.pirate];
+      const edgeIds = new Set(tile.edges);
+      const victims = next.players.filter((other) => other.id !== playerId && other.ships.some((ship) => edgeIds.has(ship.edge)) && cardTotal(other) > 0).map((other) => other.id);
+      next.pendingRobberVictims = victims;
+      if (victims.length) { next.phase = "steal_pirate"; note(next, `${player.name} moved the pirate. Choose a player with an adjacent ship to rob.`, "warning"); }
+      else { finishRobberMove(next, playerId); note(next, `${player.name} moved the pirate.`, "system"); }
+      break;
+    }
     case "steal_resource": {
-      if (next.phase !== "steal" || next.robberOwner !== playerId) throw new Error("Choose a player after moving the robber.");
+      if (!(["steal", "steal_pirate"].includes(next.phase)) || next.robberOwner !== playerId) throw new Error("Choose a player after moving the robber or pirate.");
       const victimId = Number(action.victimId);
       if (!next.pendingRobberVictims.includes(victimId)) throw new Error("That player cannot be robbed from this hex.");
       const target = playerById(next, victimId);
-      const cards = RESOURCES.flatMap((resource) => Array(target.resources[resource]).fill(resource));
+      const cards = CARD_TYPES.flatMap((type) => Array(getCardCount(target, type)).fill(type));
       if (!cards.length) throw new Error("That player has no resource cards to steal.");
-      const stolen = cards[Math.floor(Math.random() * cards.length)];
-      target.resources[stolen]--; player.resources[stolen]++;
+      const stolen = cards[randomIndex(next, cards.length)];
+      removeCards(target, stolen, 1); addCards(player, stolen, 1);
       note(next, `${player.name} stole a card from ${target.name}.`, "warning");
       finishRobberMove(next, playerId);
       break;
@@ -462,19 +993,51 @@ export function reduceGame(state, action) {
       if (next.phase === "between_build" && next.betweenBuildUsed.includes(playerId)) throw new Error("You already built or passed in this between-turn phase.");
       placeRoad(next, player, action.edgeId, false); if (next.phase === "between_build" && next.betweenBuildMode === "single") advanceBetweenBuild(next, playerId); checkVictory(next); break;
     }
+    case "build_ship": {
+      requireTurn(next, playerId); if (!["main", "paired_action", "between_build"].includes(next.phase)) throw new Error("Finish the current table step before building.");
+      if (next.phase === "main" && next.dice === null && next.freeRoads <= 0) throw new Error("Roll before building.");
+      if (next.phase === "between_build" && next.betweenBuildUsed.includes(playerId)) throw new Error("You already built or passed in this between-turn phase.");
+      placeShip(next, player, Number(action.edgeId)); if (next.phase === "between_build" && next.betweenBuildMode === "single") advanceBetweenBuild(next, playerId); checkVictory(next); break;
+    }
+    case "move_ship": {
+      requireTurn(next, playerId); if (!["main", "paired_action"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Roll before moving a ship.");
+      const move = legalShipMoves(next, playerId).find((entry) => entry.fromEdge === Number(action.fromEdge) && entry.toEdge === Number(action.toEdge));
+      if (!move) throw new Error("Only one open ship that was built on an earlier turn may move this turn.");
+      const ship = player.ships.find((entry) => entry.edge === move.fromEdge);
+      ship.edge = move.toEdge; ship.movedTurn = next.turn; player.shipMoveTurn = next.turn;
+      note(next, `${player.name} moved a ship.`, "build"); updateAwards(next); checkVictory(next); break;
+    }
     case "pass_between_build": {
       requireTurn(next, playerId); if (next.phase !== "between_build") throw new Error("There is no between-turn build phase right now.");
       if (next.betweenBuildUsed.includes(playerId)) throw new Error("You already passed in this between-turn phase.");
       note(next, `${player.name} passed on the between-turn build.`); advanceBetweenBuild(next, playerId); break;
     }
+    case "discard_progress": {
+      if (next.phase !== "progress_discard" || next.currentPlayer !== playerId) throw new Error("Choose a progress card to discard before ending your turn.");
+      const card = player.progressCards.find((entry) => entry.name === action.cardName);
+      if (!card) throw new Error("Choose one of the progress cards in your hand.");
+      player.progressCards.splice(player.progressCards.indexOf(card), 1);
+      next.progressDecks[card.track]?.unshift(card.name);
+      if (player.progressCards.length <= 4) endTurn(next);
+      break;
+    }
     case "bank_trade": {
       requireTurn(next, playerId); if (!["main", "paired_action"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Roll and finish the robber step before trading.");
-      const ratio = Math.min(Number(next.settings.tradeRatio), portRatio(next, player, action.give));
+      if (!CARD_TYPES.includes(action.give) || !CARD_TYPES.includes(action.get)) throw new Error("Choose cards in your hand and from the supply.");
+      const trackRatio = next.extensions.includes("cities_knights") && COMMODITIES.includes(action.give) && player.progressTracks.trade >= 3 ? 2 : 4;
+      const merchantFleetRatio = next.expansions.cities_knights?.merchantFleet?.playerId === playerId && next.expansions.cities_knights.merchantFleet.type === action.give ? 2 : 4;
+      const hasGeneralPort = next.board.ports.some((port) => {
+        const edge = next.board.edges[port.edge];
+        return !port.resource && [edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.vertex === vertexId));
+      });
+      const portTradeRatio = RESOURCES.includes(action.give) ? portRatio(next, player, action.give) : hasGeneralPort ? 3 : 4;
+      const merchantRatio = state.expansions.cities_knights?.merchant?.playerId === playerId && state.expansions.cities_knights.merchant.resource === action.give ? 2 : 4;
+      const ratio = Math.min(Number(next.settings.tradeRatio), portTradeRatio, trackRatio, merchantFleetRatio, merchantRatio);
       const amount = Number(action.amount ?? ratio);
-      if (!Number.isInteger(amount) || amount < ratio || !RESOURCES.includes(action.give) || !RESOURCES.includes(action.get) || action.give === action.get) throw new Error("Choose a valid bank trade and the correct port ratio.");
-      if (player.resources[action.give] < amount) throw new Error(`You need ${amount} ${action.give}.`);
-      if (next.bank[action.get] < 1) throw new Error(`The bank has no ${action.get} cards to trade.`);
-      player.resources[action.give] -= amount; player.resources[action.get]++; next.bank[action.give] += amount; next.bank[action.get]--; note(next, `${player.name} traded ${amount} ${action.give} for 1 ${action.get} with the bank.`, "trade"); break;
+      if (!Number.isInteger(amount) || amount < ratio || action.give === action.get) throw new Error("Choose a valid bank trade and the correct port ratio.");
+      if (getCardCount(player, action.give) < amount) throw new Error(`You need ${amount} ${action.give}.`);
+      if (getBankCount(next, action.get) < 1) throw new Error(`The supply has no ${action.get} cards to trade.`);
+      removeCards(player, action.give, amount); addCards(player, action.get, 1); changeBankCount(next, action.give, amount); changeBankCount(next, action.get, -1); note(next, `${player.name} traded ${amount} ${action.give} for 1 ${action.get} with the supply.`, "trade"); break;
     }
     case "buy_development": {
       requireTurn(next, playerId); if (!["main", "paired_action"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Roll and finish the robber step before buying a card.");
@@ -489,7 +1052,7 @@ export function reduceGame(state, action) {
       if (next.usedDevelopment) throw new Error("You can play only one development card per turn.");
       const card = player.development.find((item) => item.type === action.card && item.boughtTurn < next.turn);
       if (!card || card.type === "victory_point") throw new Error("That development card is not available to play.");
-      if (card.type === "knight") { player.development.splice(player.development.indexOf(card), 1); player.playedKnights++; next.returnPhase = next.phase; next.returnDice = next.dice; next.phase = "move_robber"; next.robberOwner = playerId; next.dice = 7; next.usedDevelopment = true; note(next, `${player.name} played a Knight. Move the robber.`, "build"); updateAwards(next); }
+      if (card.type === "knight") { player.development.splice(player.development.indexOf(card), 1); player.playedKnights++; next.returnPhase = next.phase; next.returnDice = next.dice; next.phase = "move_robber"; next.robberOwner = playerId; next.robberMovement = "knight"; next.dice = 7; next.usedDevelopment = true; note(next, `${player.name} played a Knight. Move the robber.`, "build"); updateAwards(next); }
       if (card.type === "monopoly") { const resource = action.resource; if (!RESOURCES.includes(resource)) throw new Error("Choose a resource for Monopoly."); let count = 0; for (const other of next.players) if (other.id !== playerId) { count += other.resources[resource]; other.resources[resource] = 0; } player.resources[resource] += count; player.development.splice(player.development.indexOf(card), 1); next.usedDevelopment = true; note(next, `${player.name} played Monopoly and collected ${count} ${resource}.`, "build"); }
       if (card.type === "year_of_plenty") { const picks = action.resources ?? []; if (picks.length !== 2 || picks.some((resource) => !RESOURCES.includes(resource))) throw new Error("Choose two resources."); if (picks.some((resource) => next.bank[resource] < 1)) throw new Error("The bank does not have those cards available."); for (const resource of picks) { player.resources[resource]++; next.bank[resource]--; } player.development.splice(player.development.indexOf(card), 1); next.usedDevelopment = true; note(next, `${player.name} played Year of Plenty.`, "build"); }
       if (card.type === "road_building") { player.development.splice(player.development.indexOf(card), 1); next.freeRoads = 2; next.usedDevelopment = true; note(next, `${player.name} played Road Building. Place up to two free roads.`, "build"); }
@@ -500,9 +1063,10 @@ export function reduceGame(state, action) {
       const targetId = Number(action.targetId); const target = playerById(next, targetId);
       if (!target || target.id === playerId) throw new Error("Choose another player for the offer.");
       const giveCount = Number(action.giveCount); const getCount = Number(action.getCount);
-      if (!RESOURCES.includes(action.give) || !RESOURCES.includes(action.get) || action.give === action.get || !Number.isInteger(giveCount) || !Number.isInteger(getCount) || giveCount < 0 || getCount < 0 || giveCount + getCount === 0) throw new Error("Choose a valid trade offer with at least one resource on either side.");
-      if (player.resources[action.give] < giveCount) throw new Error("You don't have enough cards to offer that trade.");
-      next.offers.push({ id: Date.now(), from: playerId, to: targetId, give: action.give, giveCount: Number(action.giveCount), get: action.get, getCount: Number(action.getCount) });
+      if (!CARD_TYPES.includes(action.give) || !CARD_TYPES.includes(action.get) || action.give === action.get || !Number.isInteger(giveCount) || !Number.isInteger(getCount) || giveCount < 0 || getCount < 0 || giveCount + getCount === 0) throw new Error("Choose a valid trade offer with at least one card on either side.");
+      if (getCardCount(player, action.give) < giveCount) throw new Error("You don't have enough cards to offer that trade.");
+      next.offerSequence ??= next.offers.reduce((max, offer) => Math.max(max, Number(offer.id) || 0), 0) + 1;
+      next.offers.push({ id: next.offerSequence++, from: playerId, to: targetId, give: action.give, giveCount: Number(action.giveCount), get: action.get, getCount: Number(action.getCount) });
       note(next, `${player.name} offered ${target.name} a trade.`, "trade"); break;
     }
     case "respond_trade": {
@@ -512,9 +1076,9 @@ export function reduceGame(state, action) {
       next.offers = next.offers.filter((entry) => entry.id !== action.offerId);
       if (action.accept) {
         const source = playerById(next, offer.from);
-        if (source.resources[offer.give] < offer.giveCount || player.resources[offer.get] < offer.getCount) throw new Error("One of the players no longer has those cards.");
-        source.resources[offer.give] -= offer.giveCount; player.resources[offer.give] += offer.giveCount;
-        player.resources[offer.get] -= offer.getCount; source.resources[offer.get] += offer.getCount;
+        if (getCardCount(source, offer.give) < offer.giveCount || getCardCount(player, offer.get) < offer.getCount) throw new Error("One of the players no longer has those cards.");
+        removeCards(source, offer.give, offer.giveCount); addCards(player, offer.give, offer.giveCount);
+        removeCards(player, offer.get, offer.getCount); addCards(source, offer.get, offer.getCount);
         note(next, `${source.name} and ${player.name} made a trade.`, "trade");
       } else note(next, `${player.name} declined a trade.`, "system");
       break;
@@ -522,7 +1086,11 @@ export function reduceGame(state, action) {
     case "end_turn": {
       requireTurn(next, playerId);
       if (next.phase === "paired_action") finishPairedAction(next, playerId);
-      else { if (next.phase !== "main" || next.dice === null) throw new Error("Resolve the current table step before ending your turn."); endTurn(next); }
+      else {
+        if (next.phase !== "main" || next.dice === null) throw new Error("Resolve the current table step before ending your turn.");
+        if (next.extensions.includes("cities_knights") && player.progressCards.length > 4) next.phase = "progress_discard";
+        else endTurn(next);
+      }
       break;
     }
     case "chat": {
@@ -534,6 +1102,7 @@ export function reduceGame(state, action) {
   }
   ruleSet.runHook(`after:${action.type}`, hookContext);
   ruleSet.runHook("afterAction", hookContext);
+  next.actionHistory = [...(state.actionHistory ?? []), structuredClone(action)];
   return next;
 }
 

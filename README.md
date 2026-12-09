@@ -1,30 +1,36 @@
 # Catan Table
 
-A static, GitHub Pages-ready multiplayer board-game project. It includes a playable core-game loop, peer-to-peer room connections, bots, saved games, a JSON map editor, and a modular rules registry designed for combining scenarios.
+A static, GitHub Pages-ready multiplayer Catan-style board game. Games run in the browser; online rooms use peer-to-peer connections, with the host browser applying and sharing game actions.
 
-## Run it
+## Play
 
-Open the deployed site in a modern browser, or serve this folder with any static web server. PeerJS is loaded from a CDN for room signaling. Create a room and share the room code, or use the invite link. The host browser owns the authoritative game state; other browsers send actions to the host over WebRTC. No accounts or game server are required. Network restrictions can prevent some peer-to-peer connections.
+Open the deployed site in a modern browser. Start a practice table with bots, or host a private room and share its invite link or room code. The site does not require a game server or account, but peer-to-peer connections may be blocked by some networks. A hosted room remains dependent on its host's browser connection.
 
-For GitHub Pages, push this folder to a repository, then choose **Settings → Pages → GitHub Actions**. The included workflow publishes the site after each push to `main`.
+GitHub Pages deploys from `main` through `.github/workflows/deploy.yml`.
 
-## What's playable
+## Implemented features
 
-- Core setup, resource production, roads, settlements, cities, ports, robber, discards on seven, development cards, longest road, largest army, and victory points.
-- Up to eight seats, larger radius-three boards for 7–8 players, larger resource and development-card banks, the 5–6 player special build phase, and a one-build between-turn phase for 7–8 player tables.
-- Configurable easy / normal / hard bot seats, automatic bot takeover after a disconnect, a bot-vs-bot balance lab, room codes, invite links, reconnect-by-link, read-only spectators, table and team chat, trade offers, event log, and local save/resume.
-- Optional fog-of-war view, teams, friendly robber, dice deck, early-seven protection, target score, trade ratio, discard limit, and turn timer settings.
-- Map editor with terrain, number, and port edits; local map saves; JSON import/export; shareable map links; and a lightweight balance check.
-- Rule modules for Core, Seafarers, Cities & Knights, Traders & Barbarians, Explorers & Pirates, Teams, and Fog. The registry and hooks are the extension points for scenario-specific rules. Core, teams, and fog are implemented to varying levels; the four expansion rule sets are scaffolds, and their full scenarios still need implementation.
+- Core play: setup, production, ports, robber, discards, player and bank trades, development cards, longest road, largest army, and victory scoring.
+- Local practice bots, bot replacement for dropped seats, and bot-versus-bot simulations.
+- 5–6 player paired action turns and an experimental 7–8 player mode with larger banks, decks, and a one-build between-turn phase. The 7–8 rules are a house variant, not official CATAN rules.
+- Seafarers mechanics currently include ships, ship movement, gold fields, a pirate, island discovery, and a generated archipelago board. The official scenario boards and all scenario-specific objectives are not implemented.
+- Cities & Knights mechanics currently include the setup city, commodities, city improvements and metropolises, knights, city walls, barbarian attacks, and progress cards. Some knight actions and progress-card edge cases still need work.
+- Teams and hidden-tile view, configurable house rules and timers, chat, spectators, local save/resume, action replays, sound, colorblind palette, and responsive layout.
+- Custom map editor with shape and size controls, terrain, number, port settings, local map saves, JSON import/export, share links, and a balance estimate.
+- Searchable rule summaries with official rulebook links. The app's summaries are written in original wording; they are not a copy of the full rulebooks.
+
+## Still in progress
+
+Traders & Barbarians and Explorers & Pirates are listed as rule references but their scenario mechanics are not playable yet. Seafarers' eight official scenarios, community-map browsing, several advanced Cities & Knights interactions, and a dedicated shared online save service also remain incomplete. Module cards label mechanics that are partial or unavailable.
 
 ## Architecture
 
 - `src/engine/board.js` builds and serializes hex boards.
-- `src/engine/rules.js` registers composable modules and scenario metadata.
-- `src/engine/game.js` owns deterministic actions and core rules.
-- `src/engine/bots.js` chooses bot actions by difficulty.
-- `src/engine/simulation.js` runs repeatable bot-vs-bot balance batches.
+- `src/engine/rules.js` registers composable rules modules and scenario metadata.
+- `src/engine/game.js` owns game state, legal actions, and scoring.
+- `src/engine/bots.js` chooses bot actions.
+- `src/engine/simulation.js` runs bot-versus-bot balance batches.
 - `src/engine/network.js` syncs host-authoritative games over PeerJS.
-- `src/main.js` and `src/styles.css` render the responsive table and setup tools.
+- `src/main.js` renders the table and setup tools.
 
-This is an original, fan-made implementation and is not affiliated with or endorsed by CATAN GmbH. Use of the name is descriptive. Expansion scenarios are represented as extension points and aren't a substitute for licensed expansion implementations.
+This is an original fan-made implementation. It is not affiliated with or endorsed by CATAN GmbH.

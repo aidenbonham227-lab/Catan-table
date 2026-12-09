@@ -6,7 +6,7 @@ export const RULEBOOK_SECTIONS = [
       ["Setup & starting cities", "Use the normal two-round setup order. In round two, each player places a city and a road instead of a second settlement and road. For this setup placement, take one matching resource for each adjacent productive hex. Regular production begins after setup and follows the Cities & Knights production chart."],
       ["Three dice & the event die", "Roll the two production dice and the event die. Resolve the event first: a ship advances the barbarian fleet, while a colored city-gate result may let players draw progress cards based on that color's improvement track and the red production die. Then resolve production. A 7 triggers discards; the robber becomes active only after the first barbarian attack."],
       ["Commodities", "A city on a forest produces one lumber and one paper; on pasture, one wool and one cloth; on mountains, one ore and one coin. On hills it produces two brick, and on fields two grain. A settlement produces one basic resource. Commodities count as cards for discards and robber theft and may be traded; progress cards may not be traded."],
-      ["City improvements", "Spend the matching commodity to advance one of three tracks: paper improves science, cloth improves politics, and coin improves trade. You need at least one city to improve a track, cannot skip levels, and retain improvements if you later lose every city. At level 3, science gives a resource if production yielded you none (except on a 7), trade allows 2:1 commodity trades, and politics allows promotion of strong knights to mighty knights."],
+      ["City improvements", "Spend the matching commodity to advance one of three tracks: paper improves science, cloth improves trade, and coin improves politics. You need at least one city to improve a track and cannot skip levels. At level 3, science gives a resource if production yielded you none (except on a 7), trade allows 2:1 commodity trades, and politics allows promotion of strong knights to mighty knights."],
       ["Knights", "Each player has six knights, two of each strength. Recruit basic knights for one wool and one ore; promotion costs one wool and increasing ore. Pay one grain to activate a knight. Active knights can move along your connected roads, displace a weaker opposing knight from a route intersection, chase away the robber, and contribute their strength against barbarians. A knight action makes it inactive. You may recruit and activate in one turn, but cannot activate a knight and then take an action with it that same turn."],
       ["Barbarians", "Each ship result moves the barbarian fleet one space. When it reaches Catan, barbarian strength equals the number of cities (including metropolises); defense strength is the sum of active knights. If the barbarians win, players who contributed the least knight strength must reduce a non-metropolis city to a settlement, starting with the lowest contribution. If the defenders win, the uniquely strongest contributor takes a 1-point Defender token; on a tie, the tied players each draw a progress card. The fleet returns to its start and all knights become inactive."],
       ["City walls", "Build a wall beneath a city for two brick. Each of your walls raises your 7-discard threshold by two cards, up to three walls. A wall does not protect a city from barbarians; if the city is reduced to a settlement, return its wall to your supply."],
@@ -71,9 +71,10 @@ export const RULEBOOK_SECTIONS = [
 ];
 
 export const OFFICIAL_RULE_LINKS = [
-  ["Base game", "https://www.catan.com/understand-catan/game-rules"],
-  ["Cities & Knights", "https://www.catan.com/cities-knights"],
-  ["Seafarers", "https://www.catan.com/seafarers"],
-  ["Traders & Barbarians", "https://www.catan.com/traders-barbarians"],
-  ["Explorers & Pirates", "https://www.catan.com/explorers-pirates"],
+  ["Base game PDF", "https://www.catan.com/sites/default/files/2025-03/CN3081%20CATAN%E2%80%93The%20Game%20Rulebook%20secure%20%281%29.pdf"],
+  ["Cities & Knights PDF", "https://www.catan.com/sites/default/files/2025-03/CN3087%20CATAN%E2%80%93Cities%26Knights_%20Rulebook.pdf"],
+  ["Seafarers PDF", "https://www.catan.com/sites/default/files/2025-03/CN3083%20CATAN%E2%80%93Seafarers%20Rulebook%202025%20secured%20reduced.pdf"],
+  ["Traders & Barbarians PDF", "https://www.catan.com/sites/default/files/2025-04/CN3089%20CATAN%20%E2%80%93%20T%26B%20Rulebook.pdf"],
+  ["Explorers & Pirates PDF", "https://www.catan.com/sites/default/files/2025-04/CN3085%20CATAN%20%E2%80%93%20E%26P%20Rulebook.pdf"],
+  ["E&P mission booklet", "https://www.catan.com/sites/default/files/2025-04/CN3085%20CATAN%20%E2%80%93%20E%26P%20Missions.pdf"],
 ];

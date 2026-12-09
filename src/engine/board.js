@@ -1,5 +1,5 @@
-export const TERRAIN = ["forest", "hills", "pasture", "fields", "mountains", "desert"];
-export const TERRAIN_LABELS = { forest: "Forest", hills: "Hills", pasture: "Pasture", fields: "Fields", mountains: "Mountains", desert: "Desert" };
+export const TERRAIN = ["forest", "hills", "pasture", "fields", "mountains", "desert", "sea", "gold_fields"];
+export const TERRAIN_LABELS = { forest: "Forest", hills: "Hills", pasture: "Pasture", fields: "Fields", mountains: "Mountains", desert: "Desert", sea: "Sea", gold_fields: "Gold fields" };
 export const RESOURCE_FOR_TERRAIN = { forest: "wood", hills: "brick", pasture: "sheep", fields: "wheat", mountains: "ore" };
 export const RESOURCE_LABELS = { wood: "Lumber", brick: "Brick", sheep: "Wool", wheat: "Grain", ore: "Ore" };
 const NORMAL_TERRAINS = ["forest", "forest", "forest", "forest", "hills", "hills", "hills", "pasture", "pasture", "pasture", "pasture", "fields", "fields", "fields", "fields", "mountains", "mountains", "mountains", "desert"];
@@ -96,7 +96,7 @@ export function createBoard({ customMap, playerCount = 4 } = {}) {
       edgeIds.push(id);
     }
     const terrain = terrains[index];
-    return { id: index, q, r, x: center.x, y: center.y, terrain, number: terrain === "desert" ? null : numbers[numberIndex++], vertices: vertexIds, edges: edgeIds };
+    return { id: index, q, r, x: center.x, y: center.y, terrain, number: terrain === "desert" || terrain === "sea" ? null : numbers[numberIndex++], islandId: null, homeIsland: false, vertices: vertexIds, edges: edgeIds };
   });
   for (const tile of tiles) {
     tile.vertices.forEach((id) => vertices[id].tiles.push(tile.id));
@@ -106,11 +106,16 @@ export function createBoard({ customMap, playerCount = 4 } = {}) {
     vertex.edges = edges.filter((edge) => edge.a === vertex.id || edge.b === vertex.id).map((edge) => edge.id);
   });
   const boundary = edges.filter((edge) => edge.tiles.length === 1);
-  const portCount = coords.length === 19 ? 9 : coords.length === 37 ? 11 : Math.max(3, Math.min(boundary.length, Math.round(Math.sqrt(coords.length) * 2)));
+  const coastalEdges = edges.filter((edge) => {
+    const adjacent = edge.tiles.map((tileId) => tiles[tileId].terrain);
+    const bordersLand = adjacent.some((terrain) => terrain !== "sea");
+    return bordersLand && (edge.tiles.length === 1 || adjacent.includes("sea"));
+  });
+  const portCount = coords.length === 19 ? 9 : coords.length === 37 ? 11 : Math.max(3, Math.min(coastalEdges.length, Math.round(Math.sqrt(coords.length) * 2)));
   const chosenPorts = shuffle(PORTS);
   const ports = [];
-  for (let i = 0; i < portCount; i++) {
-    const edge = boundary[Math.floor((i * boundary.length) / portCount)];
+  for (let i = 0; i < Math.min(portCount, coastalEdges.length); i++) {
+    const edge = coastalEdges[Math.floor((i * coastalEdges.length) / Math.min(portCount, coastalEdges.length))];
     const port = chosenPorts[i % chosenPorts.length];
     ports.push({ edge: edge.id, ratio: port === "3:1" ? 3 : 2, resource: port === "3:1" ? null : port });
   }
@@ -124,13 +129,18 @@ export function createBoard({ customMap, playerCount = 4 } = {}) {
       customCoords.add(`${target.q}:${target.r}`);
       if (custom.terrain === "desert" && target.number) displacedNumbers.push(target.number);
       if (TERRAIN.includes(custom.terrain)) target.terrain = custom.terrain;
-      target.number = target.terrain === "desert" ? null : (custom.number === null ? null : Number(custom.number || target.number));
+      target.islandId = custom.islandId ?? null;
+      target.homeIsland = Boolean(custom.homeIsland);
+      target.number = ["desert", "sea"].includes(target.terrain) ? null : (custom.number === null ? null : Number(custom.number || target.number));
     });
     if (Array.isArray(customMap.ports)) {
-      const outerEdges = board.edges.filter((edge) => edge.tiles.length === 1);
+      const usableCoast = board.edges.filter((edge) => {
+        const adjacent = edge.tiles.map((tileId) => board.tiles[tileId].terrain);
+        return adjacent.some((terrain) => terrain !== "sea") && (edge.tiles.length === 1 || adjacent.includes("sea"));
+      });
       board.ports = customMap.ports.map((port) => {
         let edge = board.edges[port.edge];
-        if (port.at) edge = outerEdges.find((candidate) => {
+        if (port.at) edge = usableCoast.find((candidate) => {
           const a = board.vertices[candidate.a]; const b = board.vertices[candidate.b];
           const x = (a.x + b.x) / 2 - board.offset; const y = (a.y + b.y) / 2 - board.offset;
           return Math.abs(x - port.at.x) < 1 && Math.abs(y - port.at.y) < 1;
@@ -138,7 +148,22 @@ export function createBoard({ customMap, playerCount = 4 } = {}) {
         return edge ? { edge: edge.id, ratio: Number(port.ratio) === 2 ? 2 : 3, resource: ["wood", "brick", "sheep", "wheat", "ore"].includes(port.resource) ? port.resource : null } : null;
       }).filter(Boolean);
     }
-    board.robber = board.tiles.find((tile) => tile.terrain === "desert")?.id ?? 0;
+    board.robber = Number.isInteger(customMap.robber) ? customMap.robber : board.tiles.find((tile) => tile.terrain === "desert")?.id ?? board.tiles.find((tile) => tile.terrain !== "sea")?.id ?? 0;
+    board.pirate = Number.isInteger(customMap.pirate) ? customMap.pirate : null;
+    if (!Array.isArray(customMap.ports)) {
+      const coast = board.edges.filter((edge) => {
+        const adjacent = edge.tiles.map((tileId) => board.tiles[tileId].terrain);
+        return adjacent.some((terrain) => terrain !== "sea") && (edge.tiles.length === 1 || adjacent.includes("sea"));
+      });
+      const landCount = board.tiles.filter((tile) => tile.terrain !== "sea").length;
+      const desiredPorts = landCount === 19 ? 9 : landCount === 37 ? 11 : Math.max(3, Math.min(coast.length, Math.round(Math.sqrt(landCount) * 2)));
+      const order = shuffle(PORTS);
+      board.ports = Array.from({ length: Math.min(desiredPorts, coast.length) }, (_, index) => {
+        const edge = coast[Math.floor(index * coast.length / Math.min(desiredPorts, coast.length))];
+        const port = order[index % order.length];
+        return { edge: edge.id, ratio: port === "3:1" ? 3 : 2, resource: port === "3:1" ? null : port };
+      });
+    }
   }
   return board;
 }
@@ -148,14 +173,15 @@ export function hydrateBoard(saved) {
 }
 
 export function mapForSharing(board) {
-  return { version: 2, tiles: board.tiles.map(({ q, r, terrain, number }) => ({ q, r, terrain, number })), ports: board.ports.map((port) => { const edge = board.edges[port.edge]; const a = board.vertices[edge.a]; const b = board.vertices[edge.b]; return { edge: port.edge, at: { x: (a.x + b.x) / 2 - board.offset, y: (a.y + b.y) / 2 - board.offset }, ratio: port.ratio, resource: port.resource }; }) };
+  return { version: 2, tiles: board.tiles.map(({ q, r, terrain, number, islandId, homeIsland }) => ({ q, r, terrain, number, ...(islandId ? { islandId } : {}), ...(homeIsland ? { homeIsland } : {}) })), ports: board.ports.map((port) => { const edge = board.edges[port.edge]; const a = board.vertices[edge.a]; const b = board.vertices[edge.b]; return { edge: port.edge, at: { x: (a.x + b.x) / 2 - board.offset, y: (a.y + b.y) / 2 - board.offset }, ratio: port.ratio, resource: port.resource }; }), ...(Number.isInteger(board.robber) ? { robber: board.robber } : {}), ...(Number.isInteger(board.pirate) ? { pirate: board.pirate } : {}) };
 }
 
 export function checkMapBalance(board) {
   const numberCounts = new Map();
   let redAdjacent = 0;
   let repeatedTerrainNeighbors = 0;
-  for (const tile of board.tiles) {
+  const landTiles = board.tiles.filter((tile) => tile.terrain !== "sea");
+  for (const tile of landTiles) {
     if (tile.number) {
       numberCounts.set(tile.number, (numberCounts.get(tile.number) ?? 0) + 1);
       if (tile.number === 6 || tile.number === 8) redAdjacent += tile.vertices.filter((id) => board.vertices[id].tiles.some((otherId) => {
@@ -167,8 +193,8 @@ export function checkMapBalance(board) {
     repeatedTerrainNeighbors += same / 2;
   }
   const missing = ["forest", "hills", "pasture", "fields", "mountains"].filter((terrain) => !board.tiles.some((tile) => tile.terrain === terrain));
-  const totalPips = board.tiles.reduce((sum, tile) => sum + (tile.number ? (6 - Math.abs(7 - tile.number)) : 0), 0);
-  const expectedPips = Math.max(1, board.tiles.filter((tile) => tile.terrain !== "desert").length * 3);
+  const totalPips = landTiles.reduce((sum, tile) => sum + (tile.number ? (6 - Math.abs(7 - tile.number)) : 0), 0);
+  const expectedPips = Math.max(1, landTiles.filter((tile) => tile.terrain !== "desert").length * 3);
   const notes = [];
   if (missing.length) notes.push(`Missing terrain: ${missing.join(", ")}.`);
   if (redAdjacent > 15) notes.push("Several high-probability numbers touch. Spread the 6s and 8s for a gentler map.");
@@ -183,4 +209,54 @@ export function newEditorBoard({ shape = "hex", size = 2 } = {}) {
   const coords = coordsForMap(shape, size);
   const board = createBoard({ playerCount: coords.length > 37 ? 8 : coords.length > 19 ? 7 : 4, customMap: { tiles: coords } });
   return { ...mapForSharing(board), shape, size };
+}
+
+export function createSeafarersMap() {
+  const all = coordsForMap("hex", 4);
+  const distance = ({ q, r }) => Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
+  const home = all.filter((coord) => distance(coord) <= 2);
+  const ring = all.filter((coord) => distance(coord) === 3).sort((a, b) => {
+    const angleA = Math.atan2(a.r + a.q / 2, a.q * 1.5);
+    const angleB = Math.atan2(b.r + b.q / 2, b.q * 1.5);
+    return angleA - angleB;
+  });
+  const remote = all.filter(({ q, r }) => q === 4 && r >= -4 && r <= -2);
+  const anchor = ring.reduce((best, coord, index) => {
+    const angle = Math.atan2(coord.r + coord.q / 2, coord.q * 1.5);
+    const target = Math.atan2(-3 + 4 / 2, 4 * 1.5);
+    const delta = Math.abs(Math.atan2(Math.sin(angle - target), Math.cos(angle - target)));
+    return delta < best.delta ? { index, delta } : best;
+  }, { index: 0, delta: Infinity }).index;
+  const sea = Array.from({ length: 13 }, (_, offset) => ring[(anchor + offset) % ring.length]);
+  const landCoords = [...home.map((coord) => ({ ...coord, islandId: "home", homeIsland: true })), ...remote.map((coord) => ({ ...coord, islandId: "small-east", homeIsland: false }))];
+  const basicTerrain = shuffle(["forest", "forest", "forest", "hills", "hills", "hills", "hills", "pasture", "pasture", "pasture", "pasture", "pasture", "fields", "fields", "fields", "fields", "mountains", "mountains", "mountains", "mountains"]);
+  const terrains = [...shuffle(basicTerrain.slice(0, 19)), "gold_fields", "gold_fields", basicTerrain[19]];
+  const numberPool = shuffle([2, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 12]);
+  let assignedNumbers = numberPool;
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const candidate = shuffle(numberPool);
+    const positions = new Map(landCoords.map((coord, index) => [`${coord.q}:${coord.r}`, candidate[index]]));
+    const redAdjacent = landCoords.some((coord) => [6, 8].includes(positions.get(`${coord.q}:${coord.r}`)) && landCoords.some((other) => Math.max(Math.abs(coord.q - other.q), Math.abs(coord.r - other.r), Math.abs(coord.q + coord.r - other.q - other.r)) === 1 && [6, 8].includes(positions.get(`${other.q}:${other.r}`))));
+    if (!redAdjacent) { assignedNumbers = candidate; break; }
+  }
+  const tiles = [
+    ...landCoords.map((coord, index) => ({ ...coord, terrain: terrains[index], number: assignedNumbers[index] })),
+    ...sea.map((coord) => ({ ...coord, terrain: "sea", number: null, islandId: null, homeIsland: false })),
+  ];
+  const draft = createBoard({ customMap: { tiles } });
+  const coast = draft.edges.filter((edge) => {
+    const adjacent = edge.tiles.map((tileId) => draft.tiles[tileId].terrain);
+    return adjacent.some((terrain) => terrain !== "sea") && (edge.tiles.length === 1 || adjacent.includes("sea"));
+  });
+  const portKinds = shuffle(["3:1", "3:1", "3:1", "wood", "brick", "sheep", "wheat", "ore"]);
+  const ports = Array.from({ length: 8 }, (_, index) => {
+    const edge = coast[Math.floor((index * coast.length) / 8)];
+    const resource = portKinds[index] === "3:1" ? null : portKinds[index];
+    return { edge: edge.id, ratio: resource ? 2 : 3, resource };
+  });
+  draft.ports = ports;
+  draft.robber = draft.tiles.find((tile) => tile.number === 12)?.id ?? 0;
+  draft.pirate = draft.tiles.find((tile) => tile.terrain === "sea")?.id ?? null;
+  const map = mapForSharing(draft);
+  return { ...map, name: "Heading for New Shores", shape: "islands", size: 4 };
 }

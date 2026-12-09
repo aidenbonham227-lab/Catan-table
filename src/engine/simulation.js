@@ -1,28 +1,31 @@
 import { createGame, reduceGame } from "./game.js";
 import { chooseBotAction } from "./bots.js";
 
-export async function runBotSimulation({ games = 3, players = 4, difficulty = "normal", target = 10, onProgress = () => {} } = {}) {
+export async function runBotSimulation({ games = 3, players = 4, difficulty = "normal", target = null, extensions = ["core"], customMap = null, onProgress = () => {} } = {}) {
   const results = { games: [], wins: Array.from({ length: players }, (_, id) => ({ id, name: `Bot ${id + 1}`, wins: 0, points: 0 })), capped: 0, stalled: 0 };
   for (let gameIndex = 0; gameIndex < games; gameIndex++) {
-    let state = createGame({ names: Array.from({ length: players }, (_, id) => `Bot ${id + 1}`), botCount: 0, settings: { target, botDifficulty: difficulty } });
+    let state = createGame({ names: Array.from({ length: players }, (_, id) => `Bot ${id + 1}`), botCount: 0, settings: { ...(target ? { target } : {}), botDifficulty: difficulty, setupVariant: "quick" }, extensions, customMap });
     state.players.forEach((player) => { player.bot = true; player.difficulty = difficulty; });
     let actions = 0;
     const maxActions = 5000;
     let stoppedBecause = null;
     let playerTrades = 0;
     let bankTrades = 0;
+    const actionsByType = {};
     while (!state.gameOver && actions < maxActions) {
       let playerId;
       const botTradeReply = state.offers.find((offer) => state.players.find((player) => player.id === offer.to)?.bot);
       if (botTradeReply) playerId = botTradeReply.to;
       else if (state.phase === "discard") playerId = state.pendingDiscards.find((entry) => state.players.find((player) => player.id === entry.playerId)?.bot)?.playerId;
-      else playerId = state.phase === "move_robber" ? state.robberOwner : state.currentPlayer;
+      else if (state.phase === "gold_choice") playerId = state.pendingGoldChoices[0]?.playerId;
+      else playerId = ["move_robber", "steal", "steal_pirate"].includes(state.phase) ? state.robberOwner : state.currentPlayer;
       const action = chooseBotAction(state, playerId);
       if (!action) { stoppedBecause = `No bot action for ${state.phase} (player ${playerId ?? "none"}).`; break; }
       try { state = reduceGame(state, action); }
-      catch (error) { stoppedBecause = error.message; break; }
+      catch (error) { stoppedBecause = `${action.type} ${JSON.stringify(action)}: ${error.message}`; break; }
       if (action.type === "bank_trade") bankTrades++;
       if (action.type === "respond_trade" && action.accept) playerTrades++;
+      actionsByType[action.type] = (actionsByType[action.type] ?? 0) + 1;
       actions++;
       if (actions % 14 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
     }
@@ -32,7 +35,7 @@ export async function runBotSimulation({ games = 3, players = 4, difficulty = "n
     else results.stalled++;
     const finalPoints = Math.max(...state.players.map((player) => player.points));
     for (const player of state.players) results.wins[player.id].points += player.points;
-    const entry = { winner: winner?.name ?? (actions >= maxActions ? "Action cap" : "Stalled"), points: state.gameOver?.points ?? finalPoints, actions, rounds: state.round, difficulty, playerTrades, bankTrades, stoppedBecause };
+    const entry = { winner: winner?.name ?? (actions >= maxActions ? "Action cap" : "Stalled"), points: state.gameOver?.points ?? finalPoints, actions, rounds: state.round, difficulty, playerTrades, bankTrades, actionsByType, stoppedBecause };
     results.games.push(entry);
     onProgress({ completed: gameIndex + 1, total: games, results: structuredClone(results) });
     await new Promise((resolve) => setTimeout(resolve, 0));
