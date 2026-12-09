@@ -18,13 +18,14 @@ GitHub Pages deploys from `main` through `.github/workflows/deploy.yml`.
 - Traders & Barbarians' Fishermen of Catan is playable with the lake, six numbered fishing grounds, fish-token production and spending, the Old Boot, and supported Seafarers/Cities & Knights combinations. Fish hands cap at seven; an overflow draw offers an optional token replacement on that player's next turn. The Old Boot can be passed during the holder's turn.
 - The Caravans has a playable digital adaptation with generated oasis and camel routes, wool/grain voting, camel settlement bonuses, and doubled Longest Road segments on camel paths. Printed layouts, route merging, and some combination rules remain incomplete.
 - Rivers of Catan has swamps, bridge sites, legal bridge building and Longest Route scoring, setup and river coin rewards, player/bank coin trades, twice-per-turn resource purchases, and Wealthiest/Poor scoring. Its river path is generated for the selected board and does not reproduce the printed scenario layout.
+- Explorers & Pirates now has a playable Land Ho! adaptation with harbor settlements, three reusable ships, settler ships, gold, exploration reveals, 4-route ship movement, remote settlements, and its 8-point goal. Its board and setup are generated. The other four missions and E&P combinations are unavailable.
 - Teams and hidden-tile view, configurable house rules and timers, chat, spectators, local save/resume, action replays, sound, colorblind palette, and responsive layout.
 - Custom map editor with shape and size controls, terrain, number, port settings, local map saves, JSON import/export, share links, and a balance estimate.
 - Searchable rule summaries with official rulebook links. The app's summaries are written in original wording; they are not a copy of the full rulebooks.
 
 ## Still in progress
 
-Barbarian Attack, the final Traders & Barbarians campaign, and Explorers & Pirates are rule references without playable scenario mechanics yet. Seafarers' eight official scenarios, community-map browsing, several advanced Cities & Knights interactions, exact printed Rivers and Caravans board layouts, and a dedicated shared online save service also remain incomplete. Module cards label mechanics that are partial or unavailable.
+Barbarian Attack and the final Traders & Barbarians campaign remain rule references. Land Ho! is a partial adaptation; the other Explorers & Pirates missions, printed boards, and expansion combinations are still incomplete. Seafarers' eight official scenarios, community-map browsing, several advanced Cities & Knights interactions, exact printed Rivers and Caravans board layouts, and a dedicated shared online save service also remain incomplete. Module cards label mechanics that are partial or unavailable.
 
 ## Architecture
 

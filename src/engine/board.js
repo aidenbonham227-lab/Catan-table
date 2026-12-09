@@ -286,3 +286,36 @@ export function createSeafarersMap() {
   const map = mapForSharing(draft);
   return { ...map, name: "Heading for New Shores", shape: "islands", size: 4 };
 }
+
+export function createExplorersPiratesMap() {
+  const coords = coordsForMap("hex", 4);
+  const distance = ({ q, r }) => Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
+  const home = coords.filter((coord) => distance(coord) <= 2);
+  const east = coords.filter(({ q, r }) => q === 4 && r >= -4 && r <= 0);
+  const west = coords.filter(({ q, r }) => q === -4 && r >= 0 && r <= 4);
+  const land = [
+    ...home.map((coord) => ({ ...coord, islandId: "home", homeIsland: true })),
+    ...east.map((coord) => ({ ...coord, islandId: "east", homeIsland: false })),
+    ...west.map((coord) => ({ ...coord, islandId: "west", homeIsland: false })),
+  ];
+  const homeTerrain = shuffle(["forest", "forest", "forest", "forest", "hills", "hills", "hills", "pasture", "pasture", "pasture", "pasture", "fields", "fields", "fields", "fields", "mountains", "mountains", "mountains", "desert"]);
+  const remoteTerrain = shuffle(["forest", "forest", "hills", "pasture", "fields", "mountains", "forest", "hills", "pasture", "fields"]);
+  const terrainByIsland = new Map();
+  home.forEach((coord, index) => terrainByIsland.set(`${coord.q}:${coord.r}`, homeTerrain[index]));
+  [...east, ...west].forEach((coord, index) => terrainByIsland.set(`${coord.q}:${coord.r}`, remoteTerrain[index]));
+  const numbers = shuffle([2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12, 3, 4, 5, 6, 8, 9, 10, 11, 12, 4]);
+  let numberIndex = 0;
+  const tiles = coords.map((coord) => {
+    const island = land.find((entry) => entry.q === coord.q && entry.r === coord.r);
+    if (!island) return { ...coord, terrain: "sea", number: null, islandId: null, homeIsland: false };
+    const terrain = terrainByIsland.get(`${coord.q}:${coord.r}`);
+    const number = terrain === "desert" ? null : numbers[numberIndex++ % numbers.length];
+    return { ...coord, terrain, number, islandId: island.islandId, homeIsland: island.homeIsland };
+  });
+  const map = mapForSharing(createBoard({ customMap: { tiles, ports: [] }, playerCount: 4 }));
+  map.name = "Uncharted Isles";
+  map.shape = "islands";
+  map.size = 4;
+  map.ports = [];
+  return map;
+}

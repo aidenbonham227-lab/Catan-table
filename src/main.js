@@ -1,10 +1,10 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261209e";
-import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261209e";
-import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261209e";
-import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261209e";
-import { chooseBotAction } from "./engine/bots.js?v=20261209e";
-import { runBotSimulation } from "./engine/simulation.js?v=20261209e";
-import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261209e";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261209f";
+import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261209f";
+import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261209f";
+import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261209f";
+import { chooseBotAction } from "./engine/bots.js?v=20261209f";
+import { runBotSimulation } from "./engine/simulation.js?v=20261209f";
+import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261209f";
 
 const app = document.querySelector("#app");
 const statusEl = document.querySelector("#table-status");
@@ -134,6 +134,7 @@ function myTurn() { return !!gameState && gameState.currentPlayer === localPlaye
 function isHost() { return !peerRoom || peerRoom.isHost; }
 function currentExtensions() { return [...selectedExtensions].filter((id) => id !== "core").concat("core"); }
 function defaultTargetFor(extensions = selectedExtensions, scenario = lobbySettings.tbScenario) {
+  if (extensions.has("explorers_pirates")) return 8;
   if (extensions.has("traders_barbarians") && scenario === "caravans") return 12;
   if (extensions.has("seafarers") && extensions.has("cities_knights")) return 16;
   if (extensions.has("seafarers")) return 14;
@@ -176,11 +177,18 @@ function tbScenarioSelector() {
   return `<label class="setting module-scenario-setting"><span>Traders & Barbarians scenario</span><select data-setting="tbScenario">${TB_SCENARIOS.map(([id, name]) => `<option value="${id}" ${supported.has(id) ? "" : "disabled"} ${lobbySettings.tbScenario === id ? "selected" : ""}>${name}${supported.has(id) ? "" : " · not playable yet"}</option>`).join("")}</select><small>${status}</small></label>`;
 }
 
+function epMissionSelector() {
+  if (!selectedExtensions.has("explorers_pirates")) return "";
+  const missions = [["land_ho", "Land Ho! · playable adaptation"], ["pirate_lairs", "Pirate Lairs · not playable yet"], ["fish_for_catan", "Fish for Catan · not playable yet"], ["spices_for_catan", "Spices for Catan · not playable yet"], ["explorers_pirates", "Explorers & Pirates · combined mission · not playable yet"]];
+  return `<label class="setting module-scenario-setting"><span>Explorers & Pirates mission</span><select data-setting="epMission">${missions.map(([id, name], index) => `<option value="${id}" ${index ? "disabled" : "selected"}>${name}</option>`).join("")}</select><small>Land Ho! currently supports harbor settlements, settler ships, discovery, and the movement phase. The other official missions are documented for later implementation.</small></label>`;
+}
+
 function boardGeometry(board, { preview = false, isEditor = false } = {}) {
   const tileFill = { forest: "#56856f", hills: "#c87b60", pasture: "#89a879", fields: "#d5bb68", mountains: "#85929b", desert: "#d9b787", sea: "#244f5f", gold_fields: "#e0c76f", lake: "#6daeb4", swamp: "#698c86", oasis: "#c7aa76" };
   const corners = (tile) => Array.from({ length: 6 }, (_, i) => `${(tile.x + 34 * Math.cos(Math.PI / 3 * i)).toFixed(2)},${(tile.y + 34 * Math.sin(Math.PI / 3 * i)).toFixed(2)}`).join(" ");
-  const selectedVertexIds = !preview && gameState && !isEditor ? new Set(gameState.phase === "setup_settlement" && gameState.currentPlayer === localPlayerId ? legalVertices(gameState, localPlayerId, true) : ["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "settlement" ? legalVertices(gameState, localPlayerId) : ["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "knight" ? legalKnightVertices(gameState, localPlayerId) : ["main", "paired_action"].includes(gameState.phase) && myTurn() && buildMode === "move_knight" && selectedKnightSource !== null ? legalKnightMoves(gameState, localPlayerId, selectedKnightSource).map((move) => move.toVertex) : gameState.phase === "knight_displace" && gameState.currentPlayer === localPlayerId && gameState.pendingKnightDisplacement ? legalKnightRelocations(gameState, localPlayerId, gameState.pendingKnightDisplacement.fromVertex) : []) : new Set();
-  const selectedEdgeIds = !preview && gameState && !isEditor && gameState.phase === "setup_road" && gameState.currentPlayer === localPlayerId ? new Set(legalRoads(gameState, localPlayerId, gameState.lastSetupVertex)) : (!preview && gameState && !isEditor && ["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "road" ? new Set(legalRoads(gameState, localPlayerId)) : !preview && gameState && !isEditor && ["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "bridge" ? new Set(legalBridges(gameState, localPlayerId)) : !preview && gameState && !isEditor && ["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "ship" ? new Set(legalShips(gameState, localPlayerId)) : !preview && gameState && !isEditor && ["main", "paired_action"].includes(gameState.phase) && myTurn() && buildMode === "move_ship" && selectedShipEdge !== null ? new Set(legalShipMoves(gameState, localPlayerId).filter((move) => move.fromEdge === selectedShipEdge).map((move) => move.toEdge)) : new Set());
+  const explorersPirates = !preview && !isEditor && gameState?.extensions.includes("explorers_pirates");
+  const selectedVertexIds = !preview && gameState && !isEditor ? new Set(gameState.phase === "setup_settlement" && gameState.currentPlayer === localPlayerId ? legalVertices(gameState, localPlayerId, true) : explorersPirates && gameState.phase === "movement" && myTurn() && buildMode === "found_settlement" ? legalExplorerSettleVertices(gameState, localPlayerId) : ["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "settlement" ? legalVertices(gameState, localPlayerId) : ["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "knight" ? legalKnightVertices(gameState, localPlayerId) : ["main", "paired_action"].includes(gameState.phase) && myTurn() && buildMode === "move_knight" && selectedKnightSource !== null ? legalKnightMoves(gameState, localPlayerId, selectedKnightSource).map((move) => move.toVertex) : gameState.phase === "knight_displace" && gameState.currentPlayer === localPlayerId && gameState.pendingKnightDisplacement ? legalKnightRelocations(gameState, localPlayerId, gameState.pendingKnightDisplacement.fromVertex) : []) : new Set();
+  const selectedEdgeIds = !preview && gameState && !isEditor && gameState.phase === "setup_road" && gameState.currentPlayer === localPlayerId ? new Set(legalRoads(gameState, localPlayerId, gameState.lastSetupVertex)) : (!preview && gameState && !isEditor && ["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "road" ? new Set(legalRoads(gameState, localPlayerId)) : !preview && gameState && !isEditor && ["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "bridge" ? new Set(legalBridges(gameState, localPlayerId)) : !preview && gameState && !isEditor && ["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "ship" ? new Set(legalShips(gameState, localPlayerId, explorersPirates && myPlayer()?.pieces.ships >= 3 ? selectedShipEdge : null)) : !preview && gameState && !isEditor && explorersPirates && gameState.phase === "main" && myTurn() && buildMode === "load_settler" ? new Set((myPlayer()?.ships ?? []).filter((ship) => !ship.cargo?.settler && [board.edges[ship.edge].a, board.edges[ship.edge].b].some((vertexId) => myPlayer().structures.some((building) => building.kind === "harbor" && building.vertex === vertexId))).map((ship) => ship.edge)) : !preview && gameState && !isEditor && ["main", "paired_action", "movement"].includes(gameState.phase) && myTurn() && buildMode === "move_ship" && selectedShipEdge !== null ? new Set(legalShipMoves(gameState, localPlayerId).filter((move) => move.fromEdge === selectedShipEdge).map((move) => move.toEdge)) : new Set());
   const robberTargets = !preview && gameState && !isEditor && gameState.phase === "move_robber" && gameState.robberOwner === localPlayerId ? new Set(gameState.robberMovement === "knight_pirate" || (robberChoice === "pirate" && gameState.robberMovement === "roll" && gameState.extensions.includes("seafarers")) ? legalPirateTiles(gameState) : gameState.robberMovement === "knight_chase" ? legalRobberChaseTiles(gameState) : legalRobberTiles(gameState)) : new Set();
   const fogEnabled = !preview && !isEditor && fogViewEnabled && gameState?.extensions?.includes("fog");
   const revealed = new Set();
@@ -188,10 +196,11 @@ function boardGeometry(board, { preview = false, isEditor = false } = {}) {
     for (const structure of myPlayer()?.structures ?? []) for (const tileId of board.vertices[structure.vertex]?.tiles ?? []) revealed.add(tileId);
     for (const tile of board.tiles) if (tile.terrain === "desert") revealed.add(tile.id);
   }
+  const explorersRevealed = new Set(gameState?.expansions?.explorers_pirates?.revealedTiles ?? []);
   if (lastFogViewer !== localPlayerId) { revealedBefore = new Set(); lastFogViewer = localPlayerId; }
   const hexes = board.tiles.map((tile) => {
-    const hidden = fogEnabled && !revealed.has(tile.id);
-    const fresh = fogEnabled && revealed.has(tile.id) && !revealedBefore.has(tile.id);
+    const hidden = (fogEnabled && !revealed.has(tile.id)) || (explorersPirates && tile.islandId && !tile.homeIsland && !explorersRevealed.has(tile.id));
+    const fresh = !hidden && ((fogEnabled && revealed.has(tile.id) && !revealedBefore.has(tile.id)) || (explorersPirates && tile.islandId && !tile.homeIsland && !revealedBefore.has(tile.id)));
     const number = tile.number ? `<circle class="number-token ${[6, 8].includes(tile.number) ? "hot" : ""}" cx="${tile.x}" cy="${tile.y}" r="11"/><text class="number-text ${[6, 8].includes(tile.number) ? "hot-text" : ""}" x="${tile.x}" y="${tile.y + 4}">${tile.number}</text><text class="pip-text" x="${tile.x}" y="${tile.y + 15}">${"●".repeat(6 - Math.abs(7 - tile.number))}</text>` : tile.terrain === "lake" ? `<g class="lake-label"><path d="M${tile.x-8} ${tile.y-2}q7-7 16 0q-9 7-16 0m0 0-5-4v8z"/><circle cx="${tile.x+4}" cy="${tile.y-2}" r=".7"/><text x="${tile.x}" y="${tile.y + 12}">2 · 3 · 11 · 12</text></g>` : tile.terrain === "swamp" ? `<g class="swamp-label"><path d="M${tile.x-10} ${tile.y-4}q5-4 10 0t10 0M${tile.x-10} ${tile.y}q5-4 10 0t10 0"/><text x="${tile.x}" y="${tile.y + 12}">SWAMP</text></g>` : tile.terrain === "oasis" ? `<g class="oasis-label"><path d="M${tile.x-9} ${tile.y+4}q5-8 9 0q4-8 9 0M${tile.x-8} ${tile.y+7}q8 3 16 0"/><text x="${tile.x}" y="${tile.y+17}">OASIS</text></g>` : "";
     const extraNumber = tile.extraNumbers?.length && tile.number ? `<circle class="extra-number-token" cx="${tile.x + 8}" cy="${tile.y + 8}" r="4.2"/><text class="extra-number-text" x="${tile.x + 8}" y="${tile.y + 9.5}">${tile.extraNumbers[0]}</text>` : "";
     const terrain = hidden ? "?" : (isEditor ? (TERRAIN_LABELS[tile.terrain]?.slice(0, 2).toUpperCase() ?? "??") : "");
@@ -206,12 +215,13 @@ function boardGeometry(board, { preview = false, isEditor = false } = {}) {
       ${hidden ? "" : ""}</g>`;
   }).join("");
   if (fogEnabled) revealedBefore = new Set([...revealedBefore, ...revealed]);
+  if (explorersPirates) revealedBefore = new Set([...revealedBefore, ...explorersRevealed]);
   const roadLines = board.edges.map((edge) => {
     const a = board.vertices[edge.a]; const b = board.vertices[edge.b];
     const owner = !preview && !isEditor ? gameState?.players?.find((player) => player.roads.includes(edge.id) || player.bridges?.includes(edge.id)) : null;
     const bridge = Boolean(owner?.bridges?.includes(edge.id));
     const chosen = selectedEdgeIds.has(edge.id);
-    return `<line class="board-edge ${chosen ? "edge-selectable" : ""} ${owner ? bridge ? "built-bridge" : "built-road" : ""}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${owner?.color ?? "#fbf5e9"}" stroke-width="${owner ? bridge ? 6 : 5 : chosen ? 4 : 1.1}" ${bridge ? `stroke-dasharray="4 2"` : ""} ${owner ? "" : `data-edge="${edge.id}"`}/>`;
+    return `<line class="board-edge ${chosen ? "edge-selectable" : ""} ${owner ? bridge ? "built-bridge" : "built-road" : ""}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${owner?.color ?? "#fbf5e9"}" stroke-width="${owner ? bridge ? 6 : 5 : chosen ? 4 : 1.1}" ${bridge ? `stroke-dasharray="4 2"` : ""} ${owner && !chosen ? "" : `data-edge="${edge.id}"`}/>`;
   }).join("");
   const riverLines = !preview && !isEditor && board.riverPath?.length > 1 ? `<polyline class="river-path" points="${board.riverPath.map((point) => `${point.x},${point.y}`).join(" ")}" fill="none" stroke="#4f9eaa" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" opacity=".82"/>` : "";
   const caravanMarkers = gameState && !preview && !isEditor && gameState.expansions.traders_barbarians?.scenario === "caravans" ? gameState.expansions.traders_barbarians.caravanRoutes.flatMap((route) => route.edges.map((edgeId) => { const edge = board.edges[edgeId]; if (!edge) return ""; const a = board.vertices[edge.a]; const b = board.vertices[edge.b]; const angle = Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI; return `<g class="camel-marker" transform="translate(${(a.x+b.x)/2},${(a.y+b.y)/2}) rotate(${angle})"><path d="M-8 2q2-4 4-1q1-4 4-1q1-3 3 0l3 2-1 3h-13z"/><circle cx="5.5" cy="5" r="1"/></g>`; })).join("") : "";
@@ -219,9 +229,10 @@ function boardGeometry(board, { preview = false, isEditor = false } = {}) {
   const shipMarkers = gameState && !preview && !isEditor ? gameState.players.flatMap((player) => (player.ships ?? []).map((ship) => {
     const edge = board.edges[ship.edge]; if (!edge) return "";
     const a = board.vertices[edge.a]; const b = board.vertices[edge.b];
-    const selectable = buildMode === "move_ship" && player.id === localPlayerId && legalShipMoves(gameState, localPlayerId).some((move) => move.fromEdge === ship.edge);
+    const byHarbor = [edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId));
+    const selectable = player.id === localPlayerId && ((buildMode === "move_ship" && legalShipMoves(gameState, localPlayerId).some((move) => move.fromEdge === ship.edge)) || (buildMode === "load_settler" && byHarbor && !ship.cargo?.settler) || (buildMode === "ship" && explorersPirates && player.pieces.ships >= 3));
     const target = selectedEdgeIds.has(ship.edge);
-    return `<g class="ship-piece ${selectable ? "ship-movable" : ""} ${target ? "ship-target" : ""}" transform="translate(${(a.x + b.x) / 2},${(a.y + b.y) / 2}) rotate(${Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI})" ${selectable ? `data-ship-edge="${ship.edge}"` : ""} aria-label="${player.name}'s ship"><path d="M-9 1h18l-4 5h-10z" fill="${player.color}"/><path d="M-1-7v8h6z" fill="#fff8e9"/><path d="M-4-4v5h2v-5z" fill="#fff8e9"/></g>`;
+    return `<g class="ship-piece ${selectable ? "ship-movable" : ""} ${target ? "ship-target" : ""}" transform="translate(${(a.x + b.x) / 2},${(a.y + b.y) / 2}) rotate(${Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI})" ${selectable ? `data-ship-edge="${ship.edge}"` : ""} aria-label="${player.name}'s ship${ship.cargo?.settler ? " carrying a settler" : ""}"><path d="M-9 1h18l-4 5h-10z" fill="${player.color}"/><path d="M-1-7v8h6z" fill="#fff8e9"/><path d="M-4-4v5h2v-5z" fill="#fff8e9"/>${ship.cargo?.settler ? `<circle cx="6" cy="-5" r="3" fill="#fff8e9" stroke="${player.color}" stroke-width="1.4"/><text x="6" y="-4" fill="${player.color}" font-size="3.5" text-anchor="middle">S</text>` : ""}</g>`;
   })).join("") : "";
   const knightMarkers = gameState && !preview && !isEditor && gameState.extensions.includes("cities_knights") ? gameState.players.flatMap((player) => (player.knights ?? []).map((knight) => { const vertex = board.vertices[knight.vertex]; const selectable = player.id === localPlayerId && ((buildMode === "move_knight" && legalKnightMoves(gameState, localPlayerId).some((move) => move.fromVertex === knight.vertex)) || (buildMode === "chase_robber" && legalKnightRobberVertices(gameState, localPlayerId).includes(knight.vertex)) || (buildMode === "chase_pirate" && legalKnightPirateVertices(gameState, localPlayerId).includes(knight.vertex))); return `<g class="knight-marker ${knight.active ? "active" : "inactive"} ${player.id === localPlayerId ? "own-knight" : ""} ${selectable ? "knight-selectable" : ""}" transform="translate(${vertex.x},${vertex.y})" ${selectable ? `data-vertex="${knight.vertex}"` : ""} aria-label="${player.name}'s ${knight.active ? "active" : "inactive"} knight"><circle r="7" fill="${player.color}"/><text y="2.4">K</text></g>`; })).join("") : "";
   const buildings = gameState && !preview && !isEditor ? gameState.players.flatMap((player) => player.structures.map((building) => {
@@ -233,8 +244,9 @@ function boardGeometry(board, { preview = false, isEditor = false } = {}) {
     if (gameState?.players?.some((player) => player.structures.some((building) => building.vertex === vertex.id))) return "";
     const selectable = selectedVertexIds.has(vertex.id);
     const citySpot = !preview && !isEditor && ["main", "paired_action", "between_build"].includes(gameState?.phase) && myTurn() && buildMode === "city" && gameState?.players?.some((player) => player.id === localPlayerId && player.structures.some((building) => building.vertex === vertex.id && building.kind === "settlement"));
+    const harborSpot = explorersPirates && gameState?.phase === "main" && myTurn() && buildMode === "harbor" && myPlayer()?.structures.some((building) => building.vertex === vertex.id && building.kind === "settlement") && vertex.edges.some((edgeId) => isEPCoastalRoute(board, edgeId));
     const knightSpot = !preview && !isEditor && ["main", "paired_action"].includes(gameState?.phase) && myTurn() && buildMode === "activate_knight" && gameState?.players?.find((player) => player.id === localPlayerId)?.knights?.some((knight) => knight.vertex === vertex.id && !knight.active);
-    return selectable || citySpot ? `<circle class="vertex-target ${citySpot ? "city-target" : ""}" cx="${vertex.x}" cy="${vertex.y}" r="5" data-vertex="${vertex.id}"/>` : knightSpot ? `<circle class="vertex-target knight-target" cx="${vertex.x}" cy="${vertex.y}" r="8" data-vertex="${vertex.id}"/>` : "";
+    return selectable || citySpot || harborSpot ? `<circle class="vertex-target ${citySpot || harborSpot ? "city-target" : ""}" cx="${vertex.x}" cy="${vertex.y}" r="5" data-vertex="${vertex.id}"/>` : knightSpot ? `<circle class="vertex-target knight-target" cx="${vertex.x}" cy="${vertex.y}" r="8" data-vertex="${vertex.id}"/>` : "";
   }).join("");
   const portLabels = (board.ports ?? []).map((port) => {
     const edge = board.edges[port.edge]; if (!edge) return "";
@@ -284,9 +296,9 @@ function renderHome() {
   </section>
   <section class="home-secondary">
     <div class="section-intro"><div><div class="eyebrow">PICK YOUR ISLAND</div><h2>One table, many ways to play.</h2></div><div><button class="text-button" data-action="open-tutorial">Take the short tutorial ↗</button><button class="text-button" data-action="open-rules">Browse the rulebook ↗</button></div></div>
-    <div class="module-grid">${modules}</div>${tbScenarioSelector()}<p class="module-selection-hint"><strong>Next game:</strong> ${escapeHtml(selectedModeSummary())}. These rules are applied when you start a practice table or host a room. Your selection stays saved on this browser.</p>
+    <div class="module-grid">${modules}</div>${tbScenarioSelector()}${epMissionSelector()}<p class="module-selection-hint"><strong>Next game:</strong> ${escapeHtml(selectedModeSummary())}. These rules are applied when you start a practice table or host a room. Your selection stays saved on this browser.</p>
     <div class="bottom-tools"><div class="tool-copy"><span class="tool-icon">⌘</span><div><strong>Make the map yours</strong><span>Shape a board, check its balance, then share it with one link.</span></div></div><div class="tool-actions"><button class="button secondary" data-action="open-map">Open map editor</button><button class="button quiet" data-action="open-bots">Bot lab</button><button class="button quiet" data-action="open-rules">How to play</button></div></div>
-    <div class="module-note">The rulebook summarizes the named scenarios in our own words and links to official rule PDFs. Core play and parts of Seafarers and Cities & Knights are playable. Fishermen of Catan, generated-map Rivers of Catan, and generated-map Caravans are playable. Barbarian Attack, the final Traders & Barbarians campaign, and Explorers & Pirates remain in progress.</div>
+    <div class="module-note">The rulebook summarizes scenarios in our own words and links to official rule PDFs. Core play, parts of Seafarers and Cities & Knights, three Traders & Barbarians scenarios, and a generated-map Land Ho! adaptation are playable. Other expansion scenarios and some expansion combinations are still in progress.</div>
   </section>`;
   if (colorblind) document.body.classList.add("colorblind");
 }
@@ -310,9 +322,11 @@ function mapForMode(mode = selectedMode) {
 }
 
 function mapHasSea(map) { return Boolean(map?.tiles?.some((tile) => tile.terrain === "sea")); }
+function isEPCoastalRoute(board, edgeId) { const edge = board?.edges?.[edgeId]; return Boolean(edge && (edge.tiles.some((tileId) => board.tiles[tileId].terrain === "sea") || edge.tiles.length === 1)); }
 
 function mapForGame() {
   const map = mapForMode();
+  if (selectedExtensions.has("explorers_pirates")) return null;
   return selectedExtensions.has("seafarers") && !mapHasSea(map) ? null : map;
 }
 
@@ -322,12 +336,14 @@ function renderLobby() {
   const freeSeats = Math.max(0, lobbySeats - players.length);
   const botSeats = isOnlineHost && fillOpenSeatsWithBots ? freeSeats : 0;
   const seafarersSelected = selectedExtensions.has("seafarers");
-  const boardOptions = [
+  const explorersPiratesSelected = selectedExtensions.has("explorers_pirates");
+  const availableBoards = explorersPiratesSelected ? [["random", "Land Ho! · generated islands"]] : [
     ["random", seafarersSelected ? "Seafarers archipelago" : "Random island"],
     ["beginner", "Beginner layout"],
     ["custom", "Your custom map"],
     ...maps.map((map, index) => [`saved:${index}`, `Saved · ${map.name ?? `Map ${index + 1}`}`]),
-  ].map(([id, label]) => {
+  ];
+  const boardOptions = availableBoards.map(([id, label]) => {
     const unavailable = seafarersSelected && id !== "random" && !mapHasSea(mapForMode(id));
     return `<option value="${id}" ${selectedMode === id ? "selected" : ""} ${unavailable ? "disabled" : ""}>${escapeHtml(label)}${unavailable ? " · needs sea hexes" : ""}</option>`;
   }).join("");
@@ -353,7 +369,7 @@ function renderLobby() {
       </div><div class="toggle-list">
         ${[["friendlyRobber","Friendly robber","Robber cannot block a settlement owned by someone with 2 or fewer visible VP."],["balancedDice","Balanced dice deck","Draw from a 36-roll deck with standard dice probabilities."],["noEarlySevens","No early 7s","Keep 7s out of the first two rounds."]].map(([key,title,desc]) => `<label class="toggle-row"><span><strong>${title}</strong><small>${desc}</small></span><input type="checkbox" data-setting="${key}" ${lobbySettings[key] ? "checked" : ""}/><i></i></label>`).join("")}
       </div></section></div>
-    <section class="lobby-panel modes-panel"><div class="panel-heading"><div><span class="panel-kicker">03 / RULE MODULES</span><h2>Choose your island</h2></div><span class="selection-note">Modules can be combined</span></div><div class="module-grid compact-grid">${modules}</div>${tbScenarioSelector()}<p class="module-selection-hint"><strong>Rules for this table:</strong> ${escapeHtml(selectedModeSummary())}. The board, setup, turn actions, and scoring use these modules.</p></section>
+    <section class="lobby-panel modes-panel"><div class="panel-heading"><div><span class="panel-kicker">03 / RULE MODULES</span><h2>Choose your island</h2></div><span class="selection-note">Modules can be combined</span></div><div class="module-grid compact-grid">${modules}</div>${tbScenarioSelector()}${epMissionSelector()}<p class="module-selection-hint"><strong>Rules for this table:</strong> ${escapeHtml(selectedModeSummary())}. The board, setup, turn actions, and scoring use these modules.</p></section>
     <div class="lobby-footer"><button class="button quiet" data-action="leave-lobby">← Back</button><div class="lobby-bottom-note">${isOnlineHost ? `${players.length} players${botSeats ? ` + ${botSeats} bots` : ""} · ${lobbySeats} seats total` : "You can come back when the game ends."}</div>${isOnlineHost ? `<button class="button primary big" data-action="start-game">Start the table <span>→</span></button>` : `<span class="waiting-pill"><span class="live-dot"></span> Waiting for the host</span>`}</div>
   </section>`;
   if (colorblind) document.body.classList.add("colorblind");
@@ -384,13 +400,15 @@ function renderResources(player) {
   const resources = `<div class="resource-hand">${RESOURCES.map((resource) => `<div class="resource-card ${resource}"><span class="resource-card-icon">${RESOURCE_GLYPHS[resource]}</span><span class="resource-card-name">${RESOURCE_LABELS[resource]}</span><strong>${player.resources[resource]}</strong></div>`).join("")}</div>`;
   const commodities = gameState?.extensions.includes("cities_knights") ? `<div class="resource-hand commodity-hand">${COMMODITIES.map((type) => `<div class="resource-card commodity ${type}"><span class="resource-card-icon">${type === "paper" ? "▤" : type === "cloth" ? "▱" : "◉"}</span><span class="resource-card-name">${type}</span><strong>${player.commodities[type]}</strong></div>`).join("")}</div>` : "";
   const rivers = gameState?.extensions.includes("traders_barbarians") && gameState.expansions.traders_barbarians?.scenario === "rivers";
-  const coins = rivers ? `<div class="river-coin-line"><span class="river-coin-icon">◉</span><span><b>Gold coins</b><small>${player.coins} in hand · ${gameState.coinBank} in supply</small></span>${myTurn() && ["main", "paired_action"].includes(gameState.phase) && player.coins >= 2 && player.coinsUsedThisTurn < 2 ? `<button data-action="open-gold-trade">Spend 2 for a resource →</button>` : ""}</div>` : "";
+  const explorersPirates = gameState?.extensions.includes("explorers_pirates");
+  const gold = rivers || explorersPirates;
+  const coins = gold ? `<div class="river-coin-line"><span class="river-coin-icon">◉</span><span><b>Gold coins</b><small>${player.coins} in hand · ${gameState.coinBank} in supply</small></span>${explorersPirates && myTurn() && gameState.phase === "main" && gameState.dice !== null && player.coins >= 2 && player.coinsUsedThisTurn < 2 ? `<button data-action="open-gold-trade">Spend 2 for a resource →</button>` : ""}</div>` : "";
   const wealth = rivers ? `<div class="river-wealth-status">${gameState.expansions.traders_barbarians.wealthiestId === player.id ? "Wealthiest Catanian · +1 VP" : gameState.expansions.traders_barbarians.poorIds?.includes(player.id) ? "Poorest Catanian · −2 VP" : "Gold race · unique leader +1 VP, tied poorest −2 VP"}</div>` : "";
   return resources + commodities + coins + wealth;
 }
 
 function actionButton(action, icon, title, detail, enabled, className = "") {
-  const canSelectToInspect = ["mode-road", "mode-bridge", "mode-ship", "mode-move-ship", "mode-settlement", "mode-city", "mode-knight", "mode-activate-knight", "mode-move-knight"].includes(action);
+  const canSelectToInspect = ["mode-road", "mode-bridge", "mode-ship", "mode-move-ship", "mode-load-settler", "mode-harbor", "mode-found-settlement", "mode-settlement", "mode-city", "mode-knight", "mode-activate-knight", "mode-move-knight"].includes(action);
   return `<button class="action-tile ${className} ${enabled ? "available" : "unavailable"}" data-action="${action}" aria-disabled="${enabled ? "false" : "true"}" ${!enabled && !canSelectToInspect ? "disabled" : ""}><span class="action-icon">${icon}</span><span class="action-copy"><strong>${title}</strong><small>${detail}</small></span><span class="action-cost">${enabled ? "↗" : "·"}</span></button>`;
 }
 
@@ -498,6 +516,8 @@ function renderGame() {
   const active = myTurn() && !gameState.gameOver && !replayViewing;
   const betweenBuild = gameState.phase === "between_build";
   const pairedAction = gameState.phase === "paired_action";
+  const explorersPirates = gameState.extensions.includes("explorers_pirates");
+  const movementPhase = explorersPirates && gameState.phase === "movement";
   const setup = gameState.phase.startsWith("setup_");
   const isRollPhase = gameState.phase === "main" && gameState.dice === null;
   const hasRolled = gameState.dice !== null;
@@ -509,8 +529,12 @@ function renderGame() {
   const rivers = gameState.extensions.includes("traders_barbarians") && gameState.expansions.traders_barbarians?.scenario === "rivers";
   const canBridge = rivers && player && canPay(player, "bridge") && legalBridges(gameState, localPlayerId).length > 0;
   const seafarers = gameState.extensions.includes("seafarers");
-  const canShip = seafarers && player && (gameState.freeRoads > 0 || canPay(player, "ship")) && legalShips(gameState, localPlayerId).length > 0;
-  const movableShips = seafarers && player ? legalShipMoves(gameState, localPlayerId) : [];
+  const canReplaceShip = explorersPirates && player?.pieces.ships >= 3 && canPay(player, "ship") && player.ships.some((ship) => legalShips(gameState, localPlayerId, ship.edge).length > 0);
+  const canShip = (seafarers || explorersPirates) && player && (explorersPirates ? canPay(player, "ship") : gameState.freeRoads > 0 || canPay(player, "ship")) && (legalShips(gameState, localPlayerId).length > 0 || canReplaceShip);
+  const movableShips = (seafarers || explorersPirates) && player ? legalShipMoves(gameState, localPlayerId) : [];
+  const canHarbor = explorersPirates && player && player.pieces.harbors < 4 && canPay(player, "harbor") && player.structures.some((building) => building.kind === "settlement" && gameState.board.vertices[building.vertex].edges.some((edgeId) => isEPCoastalRoute(gameState.board, edgeId)));
+  const canLoadSettler = explorersPirates && player && player.pieces.settlers > 0 && canPay(player, "settlement") && player.ships.some((ship) => !ship.cargo?.settler && [gameState.board.edges[ship.edge].a, gameState.board.edges[ship.edge].b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId)));
+  const canFoundSettlement = explorersPirates && player && legalExplorerSettleVertices(gameState, localPlayerId).length > 0;
   const canSettlement = player && canPay(player, "settlement") && legalVertices(gameState, localPlayerId).length > 0;
   const ownSettlement = player?.structures.some((building) => building.kind === "settlement");
   const canCity = player && ownSettlement && player.pieces.cities < 4 && canPay(player, "city");
@@ -524,7 +548,7 @@ function renderGame() {
   const canChaseRobber = citiesKnights && knightActionWindow && legalKnightRobberVertices(gameState, localPlayerId).length > 0 && legalRobberChaseTiles(gameState).length > 0;
   const canChasePirate = citiesKnights && seafarers && knightActionWindow && legalKnightPirateVertices(gameState, localPlayerId).length > 0 && legalPirateTiles(gameState).length > 0;
   const canDevelopment = !citiesKnights && player && canPay(player, "development") && gameState.devDeck.length > 0;
-  const selectedCost = buildMode && COSTS[buildMode] && !(gameState.freeRoads > 0 && ["road", "ship"].includes(buildMode)) ? Object.entries(COSTS[buildMode]) : [];
+  const selectedCost = buildMode && (COSTS[buildMode] ?? (["settler", "load_settler"].includes(buildMode) ? COSTS.settlement : null)) && !(gameState.freeRoads > 0 && ["road", "ship"].includes(buildMode)) ? Object.entries(COSTS[buildMode] ?? COSTS.settlement) : [];
   const buildCostInfo = selectedCost.length ? `<div class="build-cost-callout"><strong>${buildMode.replaceAll("_", " ")} cost</strong>${selectedCost.map(([resource, count]) => { const have = player?.resources[resource] ?? 0; return `<span class="${have < count ? "short" : ""}">${RESOURCE_GLYPHS[resource]} ${count} ${RESOURCE_LABELS[resource]} <small>(have ${have})</small></span>`; }).join("")}</div>` : "";
   const incoming = gameState.offers.filter((offer) => offer.to === localPlayerId);
   const played = player?.development.filter((card) => card.type !== "victory_point" && card.boughtTurn < gameState.turn) ?? [];
@@ -536,6 +560,7 @@ function renderGame() {
     : gameState.phase === "caravan_vote" ? `Caravan vote · ${gameState.players.find((entry) => entry.id === gameState.currentPlayer)?.name ?? "A player"} chooses a path`
     : pairedAction ? "Paired player action — build or bank trade"
     : betweenBuild ? "Build one item between turns, or pass"
+    : movementPhase ? active ? "Move ships and found island settlements" : `${gameState.players.find((entry) => entry.id === gameState.currentPlayer)?.name ?? "A player"} is exploring`
     : gameState.phase === "discard" ? "Discard cards, then move the robber"
     : gameState.phase === "gold_choice" ? "Choose your resource cards from the gold field"
     : gameState.phase === "progress_choice" ? `${gameState.players.find((entry) => entry.id === gameState.pendingDefenseRewards?.[0])?.name ?? "A player"} chooses a defense reward`
@@ -551,22 +576,32 @@ function renderGame() {
   const camelVote = gameState.phase === "caravan_vote" ? gameState.expansions.traders_barbarians.caravanVote : null;
   const camelPaths = camelVote && active ? legalCamelPaths(gameState) : [];
   const caravanVotePanel = camelVote ? active ? `<form id="caravan-vote-form" class="caravan-vote-panel"><div><strong>Choose the next camel path</strong><small>Vote ${camelVote.index + 1} of ${camelVote.order.length}. Bid wool and/or grain for influence.</small></div><label>Path<select name="edgeId">${camelPaths.map((path) => `<option value="${path.edgeId}">Caravan ${path.routeIndex + 1} · edge ${path.edgeId + 1}</option>`).join("")}</select></label><label>Wool<input name="wool" type="number" min="0" max="${player?.resources.sheep ?? 0}" value="0"/></label><label>Grain<input name="grain" type="number" min="0" max="${player?.resources.wheat ?? 0}" value="0"/></label><button class="button primary" type="submit">Cast vote →</button></form>` : `<div class="caravan-vote-panel waiting"><strong>${escapeHtml(gameState.players.find((entry)=>entry.id===gameState.currentPlayer)?.name ?? "A player")} is voting on the caravan path.</strong><small>Bid totals and choices are revealed when the voting round ends.</small></div>` : "";
+  const shipActions = [];
+  if (seafarers || explorersPirates) {
+    shipActions.push(actionButton("mode-ship", "⛵", "Ship", explorersPirates && player?.pieces.ships >= 3 ? "Choose a ship to replace · 1 lumber · 1 wool" : "1 lumber · 1 wool", active && buildWindow && canShip, buildMode === "ship" ? "chosen" : ""));
+    if (explorersPirates) {
+      shipActions.push(actionButton("mode-load-settler", "♙", "Load settler", "1 each: lumber, brick, wool, grain", active && buildWindow && canLoadSettler, buildMode === "load_settler" ? "chosen" : ""));
+      shipActions.push(actionButton("mode-harbor", "⚓", "Harbor settlement", "Upgrade · 2 grain · 2 ore", active && buildWindow && canHarbor, buildMode === "harbor" ? "chosen" : ""));
+    }
+    shipActions.push(actionButton("mode-move-ship", "↗", "Move ship", explorersPirates ? "Up to 4 sea routes in movement phase" : "Move one open ship", active && (explorersPirates ? movementPhase : hasRolled) && movableShips.length > 0, buildMode === "move_ship" ? "chosen" : ""));
+    if (explorersPirates) shipActions.push(actionButton("mode-found-settlement", "⌂", "Found settlement", "From a settler ship · movement phase", active && movementPhase && canFoundSettlement, buildMode === "found_settlement" ? "chosen" : ""));
+  }
   app.innerHTML = `<section class="game-page">
     <div class="game-toolbar"><div class="game-title"><div class="eyebrow">${replayViewing ? "REPLAY · READ ONLY" : spectatorMode ? "SPECTATING THE TABLE" : "THE TABLE IS LIVE"}</div><h1>${gameState.gameOver ? "Well played." : "The island awaits."}</h1></div><div class="game-toolbar-actions">${peerRoom ? `<button class="room-chip" data-action="copy-code"><span class="live-dot"></span> ${escapeHtml(peerRoom.roomCode)} <b>▢</b></button>` : `<span class="practice-chip">PRACTICE TABLE</span>`}<button class="button secondary new-table-button" data-action="new-table-tab" title="Open another game in a new tab">＋ New table</button>${replayViewing ? `<button class="button quiet" data-action="close-replay">Close replay</button>` : `${spectatorMode || (peerRoom && !peerRoom.isHost) ? `<button class="icon-btn small" data-action="leave-game" title="Leave table">↩</button>` : ""}<button class="icon-btn small" data-action="save-game" title="Save game">↧</button><button class="icon-btn small" data-action="open-replay" title="Watch replay">⟲</button><button class="icon-btn small" data-action="export-log" title="Export game log">⇧</button><button class="icon-btn small" data-action="open-rules" title="Rules">?</button>`}</div></div>
-    <div class="score-ribbon">${gameState.players.map((entry) => `<div class="score-item ${entry.id === gameState.currentPlayer ? "scoring-active" : ""}" style="--player-color:${entry.color}"><span class="score-dot"></span><span>${escapeHtml(entry.name)}${rivers ? `<small class="score-coins">◉ ${entry.coins} gold</small>` : ""}</span><strong>${visibleScore(entry,gameState)}<small> VP</small></strong></div>`).join("")}<div class="score-goal"><span>FIRST TO</span><strong>${gameState.settings.target}<small> VP</small></strong></div></div>
+    <div class="score-ribbon">${gameState.players.map((entry) => `<div class="score-item ${entry.id === gameState.currentPlayer ? "scoring-active" : ""}" style="--player-color:${entry.color}"><span class="score-dot"></span><span>${escapeHtml(entry.name)}${rivers || explorersPirates ? `<small class="score-coins">◉ ${entry.coins} gold</small>` : ""}</span><strong>${visibleScore(entry,gameState)}<small> VP</small></strong></div>`).join("")}<div class="score-goal"><span>FIRST TO</span><strong>${gameState.settings.target}<small> VP</small></strong></div></div>
     <div class="game-columns"><section class="board-panel"><div class="board-panel-top"><div><span class="panel-kicker">${escapeHtml(gameModeLabel())}</span><h2>Island board</h2></div><div class="dice-display">${pairedAction ? `<span class="dice-placeholder">Ⅱ</span><small>PAIRED ACTION</small>` : hasRolled ? `<span class="dice-face">${gameState.dice}</span><small>ROLL TOTAL</small>` : `<span class="dice-placeholder">⚄</span><small>WAITING FOR ROLL</small>`}</div></div>
       <div class="board-wrap">${boardGeometry(gameState.board)}<div class="map-compass"><span>N</span><i>↗</i></div></div>
       ${pirateChooser}
       ${caravanVotePanel}
       <div class="board-legend"><span class="legend-status"><i class="${active ? "your-turn" : "their-turn"}"></i>${escapeHtml(nextPhase)}</span>${visibleAlerts ? `<span class="alert-inline">${visibleAlerts}</span>` : ""}${gameState.extensions.includes("fog") ? `<button class="why-link" data-action="toggle-fog">${fogViewEnabled ? "Hide unexplored tiles" : "Show unexplored tiles"}</button>` : ""}<button class="why-link" data-action="why-build">Why can’t I build here?</button></div>
-      <div class="build-toolbar">${setup ? `<div class="setup-hint"><span class="setup-count">${String(gameState.setupIndex + 1).padStart(2, "0")}<small>/${gameState.setupOrder.length}</small></span><span><strong>${escapeHtml(nextPhase)}</strong><small>Click a highlighted ${gameState.phase === "setup_settlement" ? "intersection" : "road edge"} on the board.</small></span></div>` : `<button class="roll-button ${isRollPhase && active ? "roll-ready" : ""}" data-action="roll" ${active && isRollPhase ? "" : "disabled"}><span class="roll-icon">⚄</span><span><strong>${pairedAction ? "Paired player action" : betweenBuild ? "Between-turn build" : isRollPhase ? "Roll the dice" : gameState.gameOver ? "Game over" : hasRolled ? `Rolled ${gameState.dice}` : "Waiting"}</strong><small>${pairedAction ? "Build or trade with the bank; no player trades." : betweenBuild ? "One build per seat at 7–8 players" : isRollPhase && active ? "Let the island decide" : "One roll begins each turn"}</small></span><span class="roll-arrow">${pairedAction || betweenBuild ? "✦" : "→"}</span></button><div class="build-actions">
+      <div class="build-toolbar">${setup ? `<div class="setup-hint"><span class="setup-count">${String(gameState.setupIndex + 1).padStart(2, "0")}<small>/${gameState.setupOrder.length}</small></span><span><strong>${escapeHtml(nextPhase)}</strong><small>Click a highlighted ${gameState.phase === "setup_settlement" ? "intersection" : "road edge"} on the board.</small></span></div>` : `<button class="roll-button ${isRollPhase && active ? "roll-ready" : ""}" data-action="roll" ${active && isRollPhase ? "" : "disabled"}><span class="roll-icon">⚄</span><span><strong>${pairedAction ? "Paired player action" : betweenBuild ? "Between-turn build" : movementPhase ? "Ship movement phase" : isRollPhase ? "Roll the dice" : gameState.gameOver ? "Game over" : hasRolled ? `Rolled ${gameState.dice}` : "Waiting"}</strong><small>${pairedAction ? "Build or trade with the bank; no player trades." : betweenBuild ? "One build per seat at 7–8 players" : movementPhase ? "Move ships, found settlements, or finish movement." : isRollPhase && active ? "Let the island decide" : "One roll begins each turn"}</small></span><span class="roll-arrow">${pairedAction || betweenBuild || movementPhase ? "✦" : "→"}</span></button><div class="build-actions">
         ${actionButton("mode-road", "╱", "Road", gameState.freeRoads > 0 ? "Free build available" : "1 lumber · 1 brick", active && buildWindow && canRoad, buildMode === "road" ? "chosen" : "")}
         ${rivers ? actionButton("mode-bridge", "⟟", "Bridge", "2 brick · 1 lumber · +3 gold", active && buildWindow && canBridge, buildMode === "bridge" ? "chosen" : "") : ""}
-        ${seafarers ? `${actionButton("mode-ship", "⛵", "Ship", gameState.freeRoads > 0 ? "Free build available" : "1 lumber · 1 wool", active && buildWindow && canShip, buildMode === "ship" ? "chosen" : "")}${actionButton("mode-move-ship", "↗", "Move ship", "Move one open ship", active && hasRolled && movableShips.length > 0, buildMode === "move_ship" ? "chosen" : "")}` : ""}
-        ${actionButton("mode-settlement", "⌂", "Settlement", "1 each: wood, brick, wool, grain", active && nonRoadBuildWindow && canSettlement, buildMode === "settlement" ? "chosen" : "")}
-        ${actionButton("mode-city", "⌂", "City", "2 grain · 3 ore", active && nonRoadBuildWindow && canCity, buildMode === "city" ? "chosen" : "")}
-        ${citiesKnights ? `${actionButton("mode-knight", "♞", "Build knight", "1 wool · 1 ore", active && nonRoadBuildWindow && canKnight, buildMode === "knight" ? "chosen" : "")}${actionButton("mode-activate-knight", "♞", "Activate knight", "1 grain", active && nonRoadBuildWindow && canActivateKnight, buildMode === "activate_knight" ? "chosen" : "")}${actionButton("mode-move-knight", "♞", "Move knight", "Active · along your routes", active && hasRolled && movableKnights.length > 0, buildMode === "move_knight" ? "chosen" : "")}${actionButton("mode-chase-robber", "♞", "Chase robber", "Active knight beside robber", canChaseRobber, buildMode === "chase_robber" ? "chosen" : "")}${seafarers ? actionButton("mode-chase-pirate", "♞", "Chase pirate", "Active knight beside pirate", canChasePirate, buildMode === "chase_pirate" ? "chosen" : "") : ""}` : actionButton("buy-development", "✧", "Development card", "1 wool · 1 grain · 1 ore", active && !betweenBuild && (hasRolled || pairedAction) && canDevelopment)}
-      </div>${buildCostInfo}<div class="turn-controls">${betweenBuild || (!pairedAction && gameState.phase !== "main") ? "" : `${pairedAction ? "" : `<button class="text-button" data-action="open-trade" ${tradeWindow ? "" : "disabled"}>⇄ Trade</button>`}<button class="text-button" data-action="open-bank" ${bankWindow ? "" : "disabled"}>⚓ Bank / port</button>${!citiesKnights && played.length ? `<button class="text-button" data-action="open-cards">✧ Play card (${played.length})</button>` : ""}`}<button class="end-turn" data-action="${betweenBuild ? "pass-between-build" : "end-turn"}" ${!active || (!hasRolled && !betweenBuild && !pairedAction) || (!betweenBuild && !pairedAction && gameState.phase !== "main") ? "disabled" : ""}>${betweenBuild ? "Pass build →" : pairedAction ? "End action →" : "End turn →"}</button></div>`}</div>
+        ${shipActions.join("")}
+        ${!explorersPirates ? actionButton("mode-settlement", "⌂", "Settlement", "1 each: wood, brick, wool, grain", active && nonRoadBuildWindow && canSettlement, buildMode === "settlement" ? "chosen" : "") : ""}
+        ${!explorersPirates ? actionButton("mode-city", "⌂", "City", "2 grain · 3 ore", active && nonRoadBuildWindow && canCity, buildMode === "city" ? "chosen" : "") : ""}
+        ${citiesKnights ? `${actionButton("mode-knight", "♞", "Build knight", "1 wool · 1 ore", active && nonRoadBuildWindow && canKnight, buildMode === "knight" ? "chosen" : "")}${actionButton("mode-activate-knight", "♞", "Activate knight", "1 grain", active && nonRoadBuildWindow && canActivateKnight, buildMode === "activate_knight" ? "chosen" : "")}${actionButton("mode-move-knight", "♞", "Move knight", "Active · along your routes", active && hasRolled && movableKnights.length > 0, buildMode === "move_knight" ? "chosen" : "")}${actionButton("mode-chase-robber", "♞", "Chase robber", "Active knight beside robber", canChaseRobber, buildMode === "chase_robber" ? "chosen" : "")}${seafarers ? actionButton("mode-chase-pirate", "♞", "Chase pirate", "Active knight beside pirate", canChasePirate, buildMode === "chase_pirate" ? "chosen" : "") : ""}` : explorersPirates ? "" : actionButton("buy-development", "✧", "Development card", "1 wool · 1 grain · 1 ore", active && !betweenBuild && (hasRolled || pairedAction) && canDevelopment)}
+      </div>${buildCostInfo}<div class="turn-controls">${betweenBuild || (!pairedAction && gameState.phase !== "main") ? "" : `${pairedAction ? "" : `<button class="text-button" data-action="open-trade" ${tradeWindow ? "" : "disabled"}>⇄ Trade</button>`}<button class="text-button" data-action="open-bank" ${bankWindow ? "" : "disabled"}>⚓ Bank / port</button>${!citiesKnights && played.length ? `<button class="text-button" data-action="open-cards">✧ Play card (${played.length})</button>` : ""}`}<button class="end-turn" data-action="${betweenBuild ? "pass-between-build" : movementPhase ? "finish-movement" : "end-turn"}" ${!active || (!hasRolled && !betweenBuild && !pairedAction && !movementPhase) || (!betweenBuild && !pairedAction && !movementPhase && gameState.phase !== "main") ? "disabled" : ""}>${betweenBuild ? "Pass build →" : pairedAction ? "End action →" : movementPhase ? "Finish movement →" : explorersPirates ? "Begin movement →" : "End turn →"}</button></div>`}</div>
       <div class="players-strip">${renderPlayers(gameState)}</div>
     </section><aside class="side-column"><section class="side-panel hand-panel"><div class="panel-heading small-heading"><div><span class="panel-kicker">${spectatorMode ? "WATCHING AS" : "YOUR INVENTORY"}</span><h2>${escapeHtml(player?.name ?? (spectatorMode ? "Spectator" : "Player"))}</h2></div><span class="hand-count">${Object.values(player?.resources ?? {}).reduce((a,b)=>a+b,0)}<small> CARDS</small></span></div>${player ? renderResources(player) : ""}${fishermen && player ? `<div class="fish-inventory"><div><span>FISH TOKENS</span><small>${player.fishTokens.length}/7 · ${player.fishTokens.join(" · ") || "none"}</small></div>${player.oldBoot ? `<span class="old-boot-chip" title="Your winning target is +1 VP">OLD BOOT · +1 VP</span>` : ""}${!spectatorMode && active && ["main","paired_action"].includes(gameState.phase) && player.fishTokens.length ? `<button data-action="open-fish">Spend fish →</button>` : ""}${!spectatorMode && active && gameState.phase === "main" && player.fishReplacementAvailable && player.fishTokens.length === 7 ? `<button data-action="open-fish-replace">Replace one fish →</button>` : ""}${!spectatorMode && active && gameState.phase === "main" && player.oldBoot ? `<button data-action="open-boot">Pass the Old Boot →</button>` : ""}</div>` : ""}<div class="pieces-line"><span><i class="piece-road" style="--player-color:${player?.color}"></i> Roads <b>${player?.pieces.roads ?? "—"}/15</b></span><span><i class="piece-house" style="--player-color:${player?.color}"></i> Settlements <b>${player?.pieces.settlements ?? "—"}/5</b></span><span><i class="piece-city" style="--player-color:${player?.color}"></i> Cities <b>${player?.pieces.cities ?? "—"}/4</b></span></div><div class="awards-line">${gameState.awardHolders.road === localPlayerId ? `<span>↗ LONGEST ROAD</span>` : ""}${!citiesKnights && gameState.awardHolders.army === localPlayerId ? `<span>✧ LARGEST ARMY</span>` : ""}${!gameState.awardHolders.road && (!gameState.awardHolders.army || citiesKnights) ? `<small>${citiesKnights ? "Largest Army is not awarded in Cities & Knights." : spectatorMode ? "Awards add two points to their holder." : "Earn 2 bonus points with the longest road or largest army."}</small>` : ""}</div>${citiesKnights ? `<div class="dev-hand"><div><span>KNIGHTS</span><small>${player?.knights?.length ?? 0} on the island · ${player?.pieces.knights ?? 6} in supply</small></div><small>${player?.knights?.filter((knight) => knight.active).length ?? 0} active</small></div>` : `<div class="dev-hand"><div><span>DEVELOPMENT CARDS</span><small>${player?.development.length ?? (spectatorMode ? "hidden" : 0)} in hand</small></div>${spectatorMode ? "" : `<button data-action="open-cards">View cards →</button>`}</div>`}</section>
       <section class="side-panel awards-panel"><div class="panel-heading small-heading"><div><span class="panel-kicker">THE RACE</span><h2>On the board</h2></div><button class="text-button small" data-action="open-rules">RULES ↗</button></div><div class="race-list">${gameState.players.map((entry) => `<div class="race-row"><span class="race-color" style="--player-color:${entry.color}"></span><span class="race-name">${escapeHtml(entry.name)}</span><span class="race-pips">${countPips(visibleScore(entry,gameState))}<i>${"○".repeat(Math.max(0, Math.min(5, gameState.settings.target - visibleScore(entry,gameState))))}</i></span><strong>${visibleScore(entry,gameState)}</strong></div>`).join("")}</div><div class="award-pills"><span class="${gameState.awardHolders.road !== null ? "held" : ""}">↗ ROAD · ${gameState.players.find((p)=>p.id===gameState.awardHolders.road)?.name ?? "5+ needed"}</span><span class="${gameState.awardHolders.army !== null ? "held" : ""}">✧ ARMY · ${gameState.players.find((p)=>p.id===gameState.awardHolders.army)?.name ?? "3+ needed"}</span></div></section>
@@ -604,15 +639,17 @@ function renderModal() {
     body = `<p class="modal-copy">The Old Boot adds one point to your winning target. During your turn, pass it only to a player with at least ${current} visible points. Hidden Victory Point cards do not count. The sole visible leader must keep it.</p>${soleLeader ? `<p class="modal-copy">You are the sole visible leader, so you must keep the boot.</p>` : recipients.length ? `<form id="old-boot-form" class="modal-form"><label>Give the boot to<select name="targetId">${recipients.map((entry)=>`<option value="${entry.id}">${escapeHtml(entry.name)} · ${visibleScore(entry,gameState)} VP</option>`).join("")}</select></label><button class="button primary" type="submit">Pass the boot →</button></form>` : `<p class="modal-copy">No other player has as many visible points yet.</p>`}`;
   } else if (modal.type === "trade") {
     title = "Make a deal."; kicker = "PLAYER TRADE";
-    const tradeTypes = [...RESOURCES, ...(gameState.expansions.traders_barbarians?.scenario === "rivers" ? ["coins"] : [])];
+    const tradeTypes = [...RESOURCES, ...(gameState.expansions.traders_barbarians?.scenario === "rivers" || gameState.extensions.includes("explorers_pirates") ? ["coins"] : [])];
     const tradeLabel = (type, own = false) => type === "coins" ? `◉ Gold coins${own ? ` (${myPlayer()?.coins ?? 0})` : ""}` : `${RESOURCE_GLYPHS[type] ?? "◉"} ${RESOURCE_LABELS[type] ?? type}${own ? ` (${myPlayer()?.resources[type] ?? myPlayer()?.commodities[type] ?? 0})` : ""}`;
     body = `<form id="trade-form" class="modal-form"><label>Offer<select name="give">${tradeTypes.map((type) => `<option value="${type}">${tradeLabel(type, true)}</option>`).join("")}</select><input type="number" name="giveCount" min="0" value="1"/></label><label>To player<select name="targetId">${gameState.players.filter((player) => player.id !== localPlayerId).map((player) => `<option value="${player.id}">${escapeHtml(player.name)}</option>`).join("")}</select></label><label>For<select name="get">${tradeTypes.map((type) => `<option value="${type}">${tradeLabel(type)}</option>`).join("")}</select><input type="number" name="getCount" min="0" value="1"/></label><p class="modal-footnote">Set one amount to 0 to offer a gift or ask for one. Both sides cannot be 0.</p><button class="button primary" type="submit">Offer trade →</button></form><div class="incoming-trades">${gameState.offers.filter((offer) => offer.to === localPlayerId).map((offer) => `<div class="trade-offer"><span><b>${escapeHtml(gameState.players[offer.from].name)}</b> offers ${offer.giveCount} ${offer.give} for ${offer.getCount} ${offer.get}</span><span><button data-action="accept-trade" data-offer="${offer.id}">Accept</button><button data-action="decline-trade" data-offer="${offer.id}">Decline</button></span></div>`).join("")}</div>`;
   } else if (modal.type === "bank") {
     title = "Find your ratio."; kicker = "BANK & PORTS";
-    const bankReceives = [...RESOURCES, ...(gameState.expansions.traders_barbarians?.scenario === "rivers" ? ["coins"] : [])];
-    body = `<p class="modal-copy">Trade with the bank at your table ratio, or improve your offer with a port where you have a settlement or city. In Rivers, you may also trade resources for gold at the same ratio.</p><form id="bank-form" class="modal-form bank-form"><label>Give<select name="give">${RESOURCES.map((resource) => `<option value="${resource}">${RESOURCE_GLYPHS[resource]} ${RESOURCE_LABELS[resource]}</option>`).join("")}</select></label><label>Cards<select name="amount">${[4,3,2].map((n) => `<option value="${n}">${n} cards</option>`).join("")}</select></label><span class="swap-arrow">→</span><label>Receive<select name="get">${bankReceives.map((resource) => `<option value="${resource}">${resource === "coins" ? "◉ Gold coin" : `${RESOURCE_GLYPHS[resource]} ${RESOURCE_LABELS[resource]}`}</option>`).join("")}</select></label><button class="button primary" type="submit">Make the trade</button></form><p class="modal-footnote">Port access is counted from settlements and cities at a port edge.</p>`;
+    const explorersPirates = gameState.extensions.includes("explorers_pirates");
+    const bankReceives = [...RESOURCES, ...(gameState.expansions.traders_barbarians?.scenario === "rivers" || explorersPirates ? ["coins"] : [])];
+    const bankGive = explorersPirates ? [...RESOURCES, "coins"] : RESOURCES;
+    body = `<p class="modal-copy">${explorersPirates ? "Trade 3 matching resources for a different resource or 1 gold; spend 2 gold for a resource, up to twice per turn." : "Trade with the bank at your table ratio, or improve your offer with a port where you have a settlement or city. In Rivers, you may also trade resources for gold at the same ratio."}</p><form id="bank-form" class="modal-form bank-form"><label>Give<select name="give">${bankGive.map((resource) => `<option value="${resource}">${resource === "coins" ? "◉ Gold coins" : `${RESOURCE_GLYPHS[resource]} ${RESOURCE_LABELS[resource]}`}</option>`).join("")}</select></label><label>Cards<select name="amount">${[4,3,2].map((n) => `<option value="${n}">${n} cards</option>`).join("")}</select></label><span class="swap-arrow">→</span><label>Receive<select name="get">${bankReceives.map((resource) => `<option value="${resource}">${resource === "coins" ? "◉ Gold coin" : `${RESOURCE_GLYPHS[resource]} ${RESOURCE_LABELS[resource]}`}</option>`).join("")}</select></label><button class="button primary" type="submit">Make the trade</button></form><p class="modal-footnote">${explorersPirates ? "Gold can also be traded with other players. It is not a resource card." : "Port access is counted from settlements and cities at a port edge."}</p>`;
   } else if (modal.type === "gold-trade") {
-    title = "Spend your gold."; kicker = "RIVERS OF CATAN";
+    title = "Spend your gold."; kicker = gameState.extensions.includes("explorers_pirates") ? "EXPLORERS & PIRATES" : "RIVERS OF CATAN";
     body = `<p class="modal-copy">Spend 2 gold coins for one basic resource, up to twice during your action phase. ${myPlayer()?.coins ?? 0} coins available · ${Math.max(0, 2 - (myPlayer()?.coinsUsedThisTurn ?? 0))} exchanges left this action phase.</p><form id="gold-trade-form" class="modal-form"><label>Take from the supply<select name="resource">${RESOURCES.map((resource) => `<option value="${resource}" ${gameState.bank[resource] < 1 ? "disabled" : ""}>${RESOURCE_GLYPHS[resource]} ${RESOURCE_LABELS[resource]} (${gameState.bank[resource]} available)</option>`).join("")}</select></label><button class="button primary" type="submit" ${myPlayer()?.coins < 2 || (myPlayer()?.coinsUsedThisTurn ?? 0) >= 2 ? "disabled" : ""}>Spend 2 coins →</button></form>`;
   } else if (modal.type === "discard") {
     const required = gameState.pendingDiscards.find((entry) => entry.playerId === localPlayerId)?.count ?? 0;
@@ -938,13 +975,13 @@ function scheduleBots() {
 function scheduleTurnTimer() {
   if (peerRoom && !peerRoom.isHost) return;
   const settings = gameState?.settings;
-  const timedAction = gameState?.phase === "paired_action" || (gameState?.phase === "main" && gameState.dice !== null);
+  const timedAction = gameState?.phase === "paired_action" || (gameState?.phase === "main" && gameState.dice !== null) || gameState?.phase === "movement";
   if (!gameState || gameState.gameOver || !timedAction || !settings?.turnTimer) { clearTimeout(turnTimeout); turnTimerKey = ""; return; }
   const key = `${gameState.gameId ?? "saved"}:${gameState.turn}:${gameState.currentPlayer}:${gameState.phase}:${gameState.dice}`;
   if (turnTimerKey === key) return;
   clearTimeout(turnTimeout); turnTimerKey = key;
   turnTimeout = setTimeout(() => {
-    if (screen === "game" && gameState && (gameState.phase === "paired_action" || (gameState.phase === "main" && gameState.dice !== null)) && `${gameState.gameId ?? "saved"}:${gameState.turn}:${gameState.currentPlayer}:${gameState.phase}:${gameState.dice}` === key) applyAuthoritative({ type: "end_turn", playerId: gameState.currentPlayer });
+    if (screen === "game" && gameState && (gameState.phase === "movement" || gameState.phase === "paired_action" || (gameState.phase === "main" && gameState.dice !== null)) && `${gameState.gameId ?? "saved"}:${gameState.turn}:${gameState.currentPlayer}:${gameState.phase}:${gameState.dice}` === key) applyAuthoritative({ type: gameState.phase === "movement" ? "finish_movement" : "end_turn", playerId: gameState.currentPlayer });
   }, Number(settings.turnTimer) * 1000);
 }
 
@@ -1017,7 +1054,9 @@ function clickGameBoard(event) {
   const hit = event.target.closest("[data-tile],[data-vertex],[data-edge],[data-ship-edge]"); if (!hit) return;
   if (hit.hasAttribute("data-tile") && gameState.phase === "move_robber" && gameState.robberOwner === localPlayerId) { const movingPirate = gameState.robberMovement === "knight_pirate" || (robberChoice === "pirate" && gameState.robberMovement === "roll"); perform(movingPirate ? "move_pirate" : "move_robber", { tileId: Number(hit.dataset.tile) }); buildMode = null; robberChoice = "robber"; return; }
   if (hit.hasAttribute("data-ship-edge")) {
+    if (buildMode === "load_settler" && myTurn() && gameState.phase === "main") { perform("build_settler", { edgeId: Number(hit.dataset.shipEdge) }); buildMode = null; render(); return; }
     if (buildMode === "move_ship" && myTurn()) { selectedShipEdge = Number(hit.dataset.shipEdge); render(); return; }
+    if (buildMode === "ship" && myTurn() && gameState.extensions.includes("explorers_pirates") && myPlayer()?.pieces.ships >= 3) { selectedShipEdge = Number(hit.dataset.shipEdge); render(); return; }
     return;
   }
   if (hit.hasAttribute("data-vertex")) {
@@ -1031,6 +1070,8 @@ function clickGameBoard(event) {
       toast("Choose one of your active knights, then a highlighted intersection."); return;
     }
     if (gameState.phase === "setup_settlement" && gameState.currentPlayer === localPlayerId) perform("setup_settlement", { vertexId });
+    else if (gameState.phase === "main" && myTurn() && buildMode === "harbor") { perform("build_harbor", { vertexId }); buildMode = null; }
+    else if (gameState.phase === "movement" && myTurn() && buildMode === "found_settlement") { perform("found_settlement", { vertexId }); buildMode = null; }
     else if (["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "settlement") { perform("build_settlement", { vertexId }); buildMode = null; }
     else if (["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "city") { perform("build_city", { vertexId }); buildMode = null; }
     else if (["main", "paired_action"].includes(gameState.phase) && myTurn() && buildMode === "knight") { perform("build_knight", { vertexId }); buildMode = null; }
@@ -1042,8 +1083,8 @@ function clickGameBoard(event) {
     if (gameState.phase === "setup_road" && gameState.currentPlayer === localPlayerId) perform("setup_road", { edgeId });
     else if (["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "road") { perform("build_road", { edgeId }); if (gameState.freeRoads <= 0) buildMode = null; }
     else if (["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "bridge") { perform("build_bridge", { edgeId }); buildMode = null; }
-    else if (["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "ship") { perform("build_ship", { edgeId }); if (gameState.freeRoads <= 0) buildMode = null; }
-    else if (["main", "paired_action"].includes(gameState.phase) && myTurn() && buildMode === "move_ship" && selectedShipEdge !== null) { perform("move_ship", { fromEdge: selectedShipEdge, toEdge: edgeId }); selectedShipEdge = null; buildMode = null; }
+    else if (["main", "paired_action", "between_build"].includes(gameState.phase) && myTurn() && buildMode === "ship") { perform("build_ship", { edgeId, ...(gameState.extensions.includes("explorers_pirates") && myPlayer()?.pieces.ships >= 3 && selectedShipEdge !== null ? { replaceEdgeId: selectedShipEdge } : {}) }); selectedShipEdge = null; if (gameState.freeRoads <= 0) buildMode = null; }
+    else if (["main", "paired_action", "movement"].includes(gameState.phase) && myTurn() && buildMode === "move_ship" && selectedShipEdge !== null) { perform("move_ship", { fromEdge: selectedShipEdge, toEdge: edgeId }); selectedShipEdge = null; buildMode = null; }
   }
   render();
 }
@@ -1092,8 +1133,11 @@ app.addEventListener("click", async (event) => {
   if (button.dataset.extension) {
     const id = button.dataset.extension; const wasSelected = selectedExtensions.has(id);
     if (!wasSelected && ((id === "seafarers" && selectedExtensions.has("explorers_pirates")) || (id === "explorers_pirates" && selectedExtensions.has("seafarers")))) { toast("Official rules do not combine Seafarers with Explorers & Pirates because their ship rules conflict.", "error"); return; }
+    if (!wasSelected && id === "explorers_pirates" && (selectedExtensions.has("cities_knights") || selectedExtensions.has("traders_barbarians"))) { toast("Land Ho! currently runs with the core game only; Cities & Knights and Traders & Barbarians combinations are still being built.", "error"); return; }
+    if (!wasSelected && ["cities_knights", "traders_barbarians"].includes(id) && selectedExtensions.has("explorers_pirates")) { toast("This Land Ho! adaptation does not combine with Cities & Knights or Traders & Barbarians yet.", "error"); return; }
     const oldDefaultTarget = defaultTargetFor();
     if (wasSelected) selectedExtensions.delete(id); else selectedExtensions.add(id);
+    if (!wasSelected && id === "explorers_pirates") selectedMode = "random";
     let mapNotice = "";
     if (!wasSelected && id === "seafarers" && !mapHasSea(mapForMode())) {
       selectedMode = "random";
@@ -1123,6 +1167,9 @@ app.addEventListener("click", async (event) => {
     case "mode-bridge": buildMode = buildMode === "bridge" ? null : "bridge"; render(); break;
     case "mode-ship": buildMode = buildMode === "ship" ? null : "ship"; selectedShipEdge = null; render(); break;
     case "mode-move-ship": buildMode = buildMode === "move_ship" ? null : "move_ship"; selectedShipEdge = null; render(); break;
+    case "mode-load-settler": buildMode = buildMode === "load_settler" ? null : "load_settler"; render(); break;
+    case "mode-harbor": buildMode = buildMode === "harbor" ? null : "harbor"; render(); break;
+    case "mode-found-settlement": buildMode = buildMode === "found_settlement" ? null : "found_settlement"; render(); break;
     case "mode-settlement": buildMode = buildMode === "settlement" ? null : "settlement"; render(); break;
     case "mode-city": buildMode = buildMode === "city" ? null : "city"; render(); break;
     case "mode-knight": buildMode = buildMode === "knight" ? null : "knight"; render(); break;
@@ -1138,6 +1185,7 @@ app.addEventListener("click", async (event) => {
     case "choose-defense-progress": perform("choose_defense_progress", { track: button.dataset.track }); modal = null; render(); break;
     case "buy-development": perform("buy_development"); break;
     case "end-turn": perform("end_turn"); buildMode = null; break;
+    case "finish-movement": perform("finish_movement"); buildMode = null; break;
     case "pass-between-build": perform("pass_between_build"); buildMode = null; break;
     case "toggle-chat": chatTeamOnly = !chatTeamOnly; render(); break;
     case "open-trade": if (myTurn() && gameState?.phase === "main" && gameState.dice !== null) { modal = { type: "trade" }; render(); } break;
