@@ -5,7 +5,7 @@ export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#
 export const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
 export const COMMODITIES = ["paper", "cloth", "coin"];
 export const CARD_TYPES = [...RESOURCES, ...COMMODITIES];
-export const COSTS = { road: { wood: 1, brick: 1 }, ship: { wood: 1, sheep: 1 }, settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 }, city: { wheat: 2, ore: 3 }, development: { sheep: 1, wheat: 1, ore: 1 }, knight: { sheep: 1, ore: 1 }, activate_knight: { wheat: 1 } };
+export const COSTS = { road: { wood: 1, brick: 1 }, bridge: { wood: 1, brick: 2 }, ship: { wood: 1, sheep: 1 }, settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 }, city: { wheat: 2, ore: 3 }, development: { sheep: 1, wheat: 1, ore: 1 }, knight: { sheep: 1, ore: 1 }, activate_knight: { wheat: 1 } };
 export const RESOURCE_GLYPHS = { wood: "♣", brick: "▰", sheep: "❋", wheat: "✳", ore: "◆" };
 export const CARD_NAMES = { knight: "Knight", victory_point: "Victory point", monopoly: "Monopoly", year_of_plenty: "Year of plenty", road_building: "Road building" };
 const DEVELOPMENT_DECK = [...Array(14).fill("knight"), ...Array(5).fill("victory_point"), ...Array(2).fill("monopoly"), ...Array(2).fill("year_of_plenty"), ...Array(2).fill("road_building")];
@@ -26,17 +26,18 @@ function randomIndex(state, length) {
 function blankResources() { return Object.fromEntries(RESOURCES.map((resource) => [resource, 0])); }
 function blankCommodities() { return Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 0])); }
 function makePlayer(id, name, { bot = false, difficulty = "normal", team = null } = {}) {
-  return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), fishTokens: [], fishReplacementAvailable: false, fishReplacementTurn: null, fishExchangeUsedTurn: null, oldBoot: false, pieces: { roads: 0, ships: 0, settlements: 0, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], points: 0, bot, difficulty, team };
+  return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), coins: 0, coinsUsedThisTurn: 0, bridges: [], fishTokens: [], fishReplacementAvailable: false, fishReplacementTurn: null, fishExchangeUsedTurn: null, oldBoot: false, pieces: { roads: 0, bridges: 0, ships: 0, settlements: 0, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], points: 0, bot, difficulty, team };
 }
 const note = (state, text, type = "normal") => { state.log.unshift({ text, type, at: Date.now() }); state.log = state.log.slice(0, 36); };
 const playerById = (state, id) => state.players.find((player) => player.id === id);
 const structureAt = (state, vertexId) => state.players.flatMap((player) => player.structures.map((building) => ({ ...building, playerId: player.id }))).find((building) => building.vertex === vertexId);
-const roadAt = (state, edgeId) => state.players.find((player) => player.roads.includes(edgeId));
+const roadAt = (state, edgeId) => state.players.find((player) => player.roads.includes(edgeId) || (player.bridges ?? []).includes(edgeId));
 const hasResources = (player, cost) => Object.entries(cost).every(([resource, count]) => player.resources[resource] >= count);
 function pay(state, player, cost) { for (const [resource, count] of Object.entries(cost)) { player.resources[resource] -= count; state.bank[resource] += count; } }
 function pipValue(number) { return number ? 6 - Math.abs(7 - number) : 0; }
 
 function isFishermen(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "fishermen"; }
+function isRivers(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "rivers"; }
 function initializeFishermen(state) {
   if (!isFishermen(state)) return;
   const board = state.board;
@@ -58,6 +59,80 @@ function initializeFishermen(state) {
   for (let index = state.fishDeck.length - 1; index > 0; index--) { const swap = randomIndex(state, index + 1); [state.fishDeck[index], state.fishDeck[swap]] = [state.fishDeck[swap], state.fishDeck[index]]; }
   state.fishDiscard = [];
   state.expansions.traders_barbarians.fishingGrounds = board.fishingGrounds;
+}
+
+function updateRiverWealth(state) {
+  if (!isRivers(state)) return;
+  const coins = state.players.map((player) => player.coins ?? 0);
+  const most = Math.max(...coins); const least = Math.min(...coins);
+  const leaders = state.players.filter((player) => player.coins === most);
+  state.expansions.traders_barbarians.wealthiestId = most > least && leaders.length === 1 ? leaders[0].id : null;
+  state.expansions.traders_barbarians.poorIds = state.players.filter((player) => player.coins === least).map((player) => player.id);
+  recalculatePoints(state);
+}
+
+function addRiverCoins(state, player, count) {
+  if (!isRivers(state) || count <= 0) return;
+  const added = Math.min(count, state.coinBank ?? count);
+  player.coins = (player.coins ?? 0) + added;
+  state.coinBank = Math.max(0, (state.coinBank ?? 0) - added);
+  updateRiverWealth(state);
+}
+
+function initializeRivers(state) {
+  if (!isRivers(state)) return;
+  const board = state.board;
+  const centerX = board.vertices.reduce((sum, vertex) => sum + vertex.x, 0) / board.vertices.length;
+  const centerY = board.vertices.reduce((sum, vertex) => sum + vertex.y, 0) / board.vertices.length;
+  const landTiles = board.tiles.filter((tile) => tile.terrain !== "sea");
+  const swampCount = state.players.length > 6 ? 4 : state.players.length > 4 ? 3 : 2;
+  const swamps = landTiles.filter((tile) => tile.terrain === "desert").slice(0, swampCount);
+  while (swamps.length < swampCount) {
+    const next = landTiles.filter((tile) => !swamps.includes(tile)).sort((a, b) => {
+      const distance = (tile) => Math.min(...swamps.map((swamp) => Math.hypot(tile.x - swamp.x, tile.y - swamp.y)));
+      return distance(b) - distance(a);
+    })[0];
+    if (!next) break;
+    swamps.push(next);
+  }
+  const numberPool = landTiles.map((tile) => tile.number).filter((number) => number && (state.players.length > 4 || number !== 2));
+  for (const tile of swamps) { tile.terrain = "swamp"; tile.number = null; tile.extraNumbers = []; }
+  const numberedTiles = board.tiles.filter((tile) => tile.terrain !== "sea" && tile.terrain !== "swamp");
+  if (state.players.length <= 4 && !numberPool.includes(12) && numberedTiles.length) numberPool[0] = 12;
+  for (let index = 0; index < numberedTiles.length; index++) numberedTiles[index].number = numberPool[index] ?? null;
+  if (state.players.length <= 4) {
+    const twelve = numberedTiles.find((tile) => tile.number === 12) ?? numberedTiles[0];
+    if (twelve) { twelve.number = 12; twelve.extraNumbers = [2]; }
+  }
+  const candidates = board.edges.filter((edge) => edge.tiles.length === 2 && edge.tiles.every((tileId) => board.tiles[tileId].terrain !== "sea"));
+  const midpoint = (edge) => ({ x: (board.vertices[edge.a].x + board.vertices[edge.b].x) / 2, y: (board.vertices[edge.a].y + board.vertices[edge.b].y) / 2 });
+  const points = candidates.map((edge) => ({ edge, ...midpoint(edge) }));
+  const minX = Math.min(...points.map((point) => point.x)); const maxX = Math.max(...points.map((point) => point.x));
+  const siteCount = Math.min(9, Math.max(6, Math.round(state.players.length + 2)));
+  const chosen = []; const used = new Set();
+  for (let index = 0; index < siteCount; index++) {
+    const ratio = siteCount === 1 ? 0.5 : index / (siteCount - 1);
+    const targetX = minX + (maxX - minX) * ratio;
+    const pathY = centerY + 0.2 * (targetX - centerX) + 18 * Math.sin((targetX - centerX) / 45);
+    const match = points.filter((point) => !used.has(point.edge.id)).sort((a, b) => Math.abs(a.x - targetX) + Math.abs(a.y - pathY) - (Math.abs(b.x - targetX) + Math.abs(b.y - pathY)))[0];
+    if (match) { used.add(match.edge.id); chosen.push(match); }
+  }
+  chosen.sort((a, b) => a.x - b.x);
+  board.bridgeSites = chosen.map(({ edge }) => edge.id);
+  board.riverPath = chosen.map(({ x, y }) => ({ x, y }));
+  board.riverVertices = [...new Set(chosen.flatMap(({ edge }) => [edge.a, edge.b]))];
+  const riverSiteSet = new Set(board.bridgeSites); const riverVertexSet = new Set(board.riverVertices);
+  board.riverEdges = candidates.filter((edge) => !riverSiteSet.has(edge.id) && (riverVertexSet.has(edge.a) || riverVertexSet.has(edge.b))).map((edge) => edge.id);
+  board.swamps = swamps.map((tile) => tile.id);
+  board.robber = board.swamps[0] ?? board.robber;
+  board.pirate = null;
+  state.coinBank = state.players.length <= 4 ? 100 : state.players.length <= 6 ? 152 : 200;
+  state.players.forEach((player) => { player.coins = 0; player.coinsUsedThisTurn = 0; player.bridges = []; player.pieces.bridges = 3; });
+  state.expansions.traders_barbarians.bridgeSites = board.bridgeSites;
+  state.expansions.traders_barbarians.riverEdges = board.riverEdges;
+  state.expansions.traders_barbarians.wealthiestId = null;
+  state.expansions.traders_barbarians.poorIds = [];
+  updateRiverWealth(state);
 }
 
 function refillFishDeck(state) {
@@ -93,6 +168,7 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   const rngState = Math.floor(Math.random() * 0x100000000) >>> 0;
   const defaultTarget = extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : 14) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
   const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? defaultTarget, tbScenario: tbScenario ?? settings.tbScenario ?? "fishermen" };
+  if (extensions.includes("traders_barbarians") && !["fishermen", "rivers"].includes(options.tbScenario)) throw new Error("That Traders & Barbarians scenario is documented but is not playable yet.");
   const players = names.map((name, index) => makePlayer(index, name || `Player ${index + 1}`));
   const desired = Math.min(8, Math.max(players.length, names.length + botCount));
   while (players.length < desired) players.push(makePlayer(players.length, `Bot ${players.length}`, { bot: true, difficulty: options.botDifficulty }));
@@ -100,10 +176,11 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   const state = {
     version: 1, gameId: `${Date.now()}-${Math.random().toString(36).slice(2)}`, rngState, actionHistory: [], offerSequence: 1, players, board: createBoard({ customMap: customMap ?? (extensions.includes("seafarers") ? createSeafarersMap() : null), playerCount: players.length }), settings: options, extensions, expansions: {}, teams: teams || extensions.includes("teams"), fog: null,
     phase: "setup_settlement", setupIndex: 0, setupOrder: [...players.map((p) => p.id), ...players.map((p) => p.id).reverse()], turn: 0, round: 0, currentPlayer: players[0].id,
-    dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 12])), barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
+    dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 12])), coinBank: 100, barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
   };
   createRuleSet(extensions, options).initialize(state);
   initializeFishermen(state);
+  initializeRivers(state);
   if (extensions.includes("cities_knights")) {
     state.board.robber = null;
     if (extensions.includes("seafarers")) state.board.pirate = null;
@@ -155,7 +232,7 @@ export function legalVertices(state, playerId, setup = false) {
       return !!structureAt(state, other);
     })) return false;
     if (setup) return true;
-    return vertex.edges.some((edgeId) => player.roads.includes(edgeId)
+    return vertex.edges.some((edgeId) => player.roads.includes(edgeId) || (player.bridges ?? []).includes(edgeId)
       || (state.extensions.includes("seafarers") && (player.ships ?? []).some((ship) => ship.edge === edgeId)));
   }).map((vertex) => vertex.id);
 }
@@ -165,7 +242,7 @@ export function legalKnightVertices(state, playerId) {
   if (!player) return [];
   const occupied = new Set(state.players.flatMap((entry) => (entry.knights ?? []).map((knight) => knight.vertex)));
   return state.board.vertices.filter((vertex) => !structureAt(state, vertex.id) && !occupied.has(vertex.id)
-    && vertex.edges.some((edgeId) => player.roads.includes(edgeId))).map((vertex) => vertex.id);
+    && vertex.edges.some((edgeId) => player.roads.includes(edgeId) || (player.bridges ?? []).includes(edgeId))).map((vertex) => vertex.id);
 }
 
 export function legalKnightMoves(state, playerId, fromVertex = null) {
@@ -180,7 +257,7 @@ export function legalKnightMoves(state, playerId, fromVertex = null) {
       const blocked = current !== knight.vertex && (state.players.some((entry) => entry.structures.some((building) => building.vertex === current)) || state.players.some((entry) => entry.knights.some((unit) => unit.vertex === current)));
       if (blocked) continue;
       for (const edgeId of state.board.vertices[current]?.edges ?? []) {
-        if (!player.roads.includes(edgeId)) continue;
+        if (!player.roads.includes(edgeId) && !(player.bridges ?? []).includes(edgeId)) continue;
         const edge = state.board.edges[edgeId]; const next = edge.a === current ? edge.b : edge.a;
         if (reachable.has(next)) continue;
         reachable.add(next); queue.push(next);
@@ -188,7 +265,7 @@ export function legalKnightMoves(state, playerId, fromVertex = null) {
     }
     for (const vertexId of reachable) {
       if (vertexId === knight.vertex || structureAt(state, vertexId) || state.players.some((entry) => entry.knights.some((unit) => unit.vertex === vertexId))) continue;
-      if (state.board.vertices[vertexId]?.edges.some((edgeId) => player.roads.includes(edgeId))) output.push({ fromVertex: knight.vertex, toVertex: vertexId });
+      if (state.board.vertices[vertexId]?.edges.some((edgeId) => player.roads.includes(edgeId) || (player.bridges ?? []).includes(edgeId))) output.push({ fromVertex: knight.vertex, toVertex: vertexId });
     }
   }
   return output;
@@ -196,7 +273,9 @@ export function legalKnightMoves(state, playerId, fromVertex = null) {
 
 function visibleVictoryPoints(state, player) {
   const buildings = player.structures.reduce((sum, item) => sum + (item.kind === "city" ? 2 : 1) + (item.metropolis ? 2 : 0), 0);
-  return buildings + (player.scenarioVP ?? 0) + (state.awardHolders.road === player.id ? 2 : 0) + (state.awardHolders.army === player.id ? 2 : 0);
+  return buildings + (player.scenarioVP ?? 0) + (state.awardHolders.road === player.id ? 2 : 0) + (state.awardHolders.army === player.id ? 2 : 0)
+    + (isRivers(state) && state.expansions.traders_barbarians.wealthiestId === player.id ? 1 : 0)
+    - (isRivers(state) && state.expansions.traders_barbarians.poorIds?.includes(player.id) ? 2 : 0);
 }
 
 export function legalRobberTiles(state) {
@@ -222,6 +301,7 @@ export function legalRoads(state, playerId, setupVertex = null) {
   if (!player || player.pieces.roads >= 15) return [];
   return state.board.edges.filter((edge) => {
     if (roadAt(state, edge.id)) return false;
+    if (isRivers(state) && state.board.bridgeSites?.includes(edge.id)) return false;
     if (!edge.tiles.some((tileId) => state.board.tiles[tileId].terrain !== "sea")) return false;
     if (state.players.some((entry) => (entry.ships ?? []).some((ship) => ship.edge === edge.id))) return false;
     if (setupVertex !== null) return edge.a === setupVertex || edge.b === setupVertex;
@@ -232,9 +312,28 @@ export function legalRoads(state, playerId, setupVertex = null) {
       if (building) return building.playerId === playerId;
       const knightOwner = state.players.find((entry) => entry.knights?.some((knight) => knight.vertex === vertexId));
       if (knightOwner) return knightOwner.id === playerId;
-      return state.board.vertices[vertexId].edges.some((edgeId) => player.roads.includes(edgeId));
+      return state.board.vertices[vertexId].edges.some((edgeId) => player.roads.includes(edgeId) || (player.bridges ?? []).includes(edgeId));
     });
   }).map((edge) => edge.id);
+}
+
+export function legalBridges(state, playerId) {
+  const player = playerById(state, playerId);
+  if (!player || !isRivers(state) || player.pieces.bridges <= 0) return [];
+  const ownRoutes = new Set([...player.roads, ...(player.bridges ?? [])]);
+  return (state.board.bridgeSites ?? []).filter((edgeId) => {
+    if (roadAt(state, edgeId) || state.players.some((entry) => (entry.ships ?? []).some((ship) => ship.edge === edgeId))) return false;
+    const edge = state.board.edges[edgeId];
+    if (!edge) return false;
+    if ([edge.a, edge.b].some((vertexId) => {
+      const building = structureAt(state, vertexId);
+      return building && building.playerId !== playerId;
+    })) return false;
+    return [edge.a, edge.b].some((vertexId) => {
+      const building = structureAt(state, vertexId);
+      return building?.playerId === playerId || state.board.vertices[vertexId].edges.some((adjacentId) => ownRoutes.has(adjacentId));
+    });
+  });
 }
 
 export function legalShips(state, playerId, ignoreEdge = null) {
@@ -290,13 +389,13 @@ export function legalShipMoves(state, playerId) {
 }
 
 function recalculatePoints(state) {
-  for (const player of state.players) player.points = player.structures.reduce((sum, item) => sum + (item.kind === "city" ? 2 : 1) + (item.metropolis ? 2 : 0), 0) + player.development.filter((card) => card.type === "victory_point").length + (player.progressCards ?? []).filter((card) => card.victoryPoint).length + (player.scenarioVP ?? 0) + (state.expansions.cities_knights?.merchant?.playerId === player.id ? 1 : 0);
+  for (const player of state.players) player.points = player.structures.reduce((sum, item) => sum + (item.kind === "city" ? 2 : 1) + (item.metropolis ? 2 : 0), 0) + player.development.filter((card) => card.type === "victory_point").length + (player.progressCards ?? []).filter((card) => card.victoryPoint).length + (player.scenarioVP ?? 0) + (state.expansions.cities_knights?.merchant?.playerId === player.id ? 1 : 0) + (isRivers(state) && state.expansions.traders_barbarians.wealthiestId === player.id ? 1 : 0) - (isRivers(state) && state.expansions.traders_barbarians.poorIds?.includes(player.id) ? 2 : 0);
   if (state.awardHolders.road !== null) playerById(state, state.awardHolders.road).points += 2;
   if (state.awardHolders.army !== null) playerById(state, state.awardHolders.army).points += 2;
 }
 
 function roadLength(state, player) {
-  const owned = [...player.roads.map((edgeId) => ({ edgeId, type: "road" })), ...(player.ships ?? []).map((ship) => ({ edgeId: ship.edge, type: "ship" }))];
+  const owned = [...player.roads.map((edgeId) => ({ edgeId, type: "road" })), ...(player.bridges ?? []).map((edgeId) => ({ edgeId, type: "road" })), ...(player.ships ?? []).map((ship) => ({ edgeId: ship.edge, type: "ship" }))];
   let best = 0;
   function walk(vertexId, used, lastType) {
     if (used.size > best) best = used.size;
@@ -353,7 +452,7 @@ function production(state, total) {
     if (isFishermen(state) && tile.terrain === "lake" && tile.fishNumbers?.includes(total) && tile.id !== state.board.robber) {
       for (const vertexId of tile.vertices) { const building = structureAt(state, vertexId); if (building) fishChoices[building.playerId] += building.kind === "city" ? 2 : 1; }
     }
-    if (tile.number !== total || tile.id === state.board.robber || tile.terrain === "desert") continue;
+    if (![tile.number, ...(tile.extraNumbers ?? [])].includes(total) || tile.id === state.board.robber || tile.terrain === "desert") continue;
     if (tile.terrain === "sea") continue;
     if (tile.terrain === "gold_fields") {
       for (const vertexId of tile.vertices) {
@@ -420,13 +519,14 @@ function production(state, total) {
 function cardTotal(player) { return CARD_TYPES.reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
 function setCardCount(player, type, value) {
   if (RESOURCES.includes(type)) player.resources[type] = value;
+  else if (type === "coins") player.coins = value;
   else player.commodities[type] = value;
 }
-function getCardCount(player, type) { return RESOURCES.includes(type) ? player.resources[type] : player.commodities?.[type] ?? 0; }
+function getCardCount(player, type) { return RESOURCES.includes(type) ? player.resources[type] : type === "coins" ? player.coins ?? 0 : player.commodities?.[type] ?? 0; }
 function getBankCount(state, type) { return RESOURCES.includes(type) ? state.bank[type] : state.commodityBank?.[type] ?? 0; }
 function changeBankCount(state, type, delta) { if (RESOURCES.includes(type)) state.bank[type] += delta; else state.commodityBank[type] += delta; }
-function removeCards(player, type, count) { setCardCount(player, type, (RESOURCES.includes(type) ? player.resources[type] : player.commodities[type]) - count); }
-function addCards(player, type, count) { setCardCount(player, type, (RESOURCES.includes(type) ? player.resources[type] : player.commodities[type]) + count); }
+function removeCards(player, type, count) { setCardCount(player, type, getCardCount(player, type) - count); }
+function addCards(player, type, count) { setCardCount(player, type, getCardCount(player, type) + count); }
 
 function resolveBarbarianAttack(state) {
   const expansion = state.expansions.cities_knights;
@@ -684,9 +784,13 @@ function nextPlayer(state) {
   const previousIndex = state.players.findIndex((player) => player.id === state.currentPlayer);
   const nextTurnPlayer = state.players[(previousIndex + 1) % state.players.length].id;
   state.turn++;
+  const previousEntry = playerById(state, previousPlayer);
+  if (previousEntry) previousEntry.coinsUsedThisTurn = 0;
   state.round = Math.floor(state.turn / state.players.length);
   if (state.players.length === 5 || state.players.length === 6) {
     const pairedPlayer = state.players[(previousIndex + 3) % state.players.length].id;
+    const pairedEntry = playerById(state, pairedPlayer);
+    if (pairedEntry) pairedEntry.coinsUsedThisTurn = 0;
     state.betweenNextPlayer = nextTurnPlayer;
     state.currentPlayer = pairedPlayer;
     state.phase = "paired_action";
@@ -774,6 +878,7 @@ function placeSettlement(state, player, vertexId, setup) {
   if (!setup) pay(state, player, COSTS.settlement);
   player.structures.push({ vertex: vertexId, kind: setupCity ? "city" : "settlement" });
   player.pieces[setupCity ? "cities" : "settlements"]++;
+  if (isRivers(state) && state.board.riverVertices?.includes(vertexId)) addRiverCoins(state, player, 1);
   if (!setup && state.extensions.includes("seafarers")) {
     const islands = [...new Set(state.board.vertices[vertexId].tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.islandId && !tile.homeIsland).map((tile) => tile.islandId))];
     for (const islandId of islands) if (!player.discoveredIslands.includes(islandId)) {
@@ -804,8 +909,18 @@ function placeRoad(state, player, edgeId, setup) {
     pay(state, player, COSTS.road);
   }
   player.roads.push(edgeId); player.pieces.roads++;
+  if (isRivers(state) && state.board.riverEdges?.includes(edgeId)) addRiverCoins(state, player, 1);
   if (state.freeRoads > 0) state.freeRoads--;
   note(state, `${player.name} built a road.`, "build"); updateAwards(state);
+}
+
+function placeBridge(state, player, edgeId) {
+  if (!isRivers(state) || !legalBridges(state, player.id).includes(edgeId)) throw new Error("Choose an open bridge site connected to your road or building network.");
+  if (!canPay(player, "bridge")) throw new Error("A bridge costs two brick and one lumber.");
+  pay(state, player, COSTS.bridge);
+  player.bridges.push(edgeId); player.pieces.bridges--;
+  addRiverCoins(state, player, 3);
+  note(state, `${player.name} built a bridge and earned 3 gold.`, "build"); updateAwards(state);
 }
 
 function placeShip(state, player, edgeId) {
@@ -1071,6 +1186,12 @@ export function reduceGame(state, action) {
       if (next.phase === "between_build" && next.betweenBuildUsed.includes(playerId)) throw new Error("You already built or passed in this between-turn phase.");
       placeRoad(next, player, action.edgeId, false); if (next.phase === "between_build" && next.betweenBuildMode === "single") advanceBetweenBuild(next, playerId); checkVictory(next); break;
     }
+    case "build_bridge": {
+      requireTurn(next, playerId); if (!isRivers(next) || !["main", "paired_action", "between_build"].includes(next.phase)) throw new Error("Bridges are available during your action phase in Rivers of Catan.");
+      if (next.phase === "main" && next.dice === null) throw new Error("Roll before building.");
+      if (next.phase === "between_build" && next.betweenBuildUsed.includes(playerId)) throw new Error("You already built or passed in this between-turn phase.");
+      placeBridge(next, player, Number(action.edgeId)); if (next.phase === "between_build" && next.betweenBuildMode === "single") advanceBetweenBuild(next, playerId); checkVictory(next); break;
+    }
     case "build_ship": {
       requireTurn(next, playerId); if (!["main", "paired_action", "between_build"].includes(next.phase)) throw new Error("Finish the current table step before building.");
       if (next.phase === "main" && next.dice === null && next.freeRoads <= 0) throw new Error("Roll before building.");
@@ -1101,7 +1222,9 @@ export function reduceGame(state, action) {
     }
     case "bank_trade": {
       requireTurn(next, playerId); if (!["main", "paired_action"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Roll and finish the robber step before trading.");
-      if (!CARD_TYPES.includes(action.give) || !CARD_TYPES.includes(action.get)) throw new Error("Choose cards in your hand and from the supply.");
+      const buyingGold = isRivers(next) && action.get === "coins";
+      const canSellForGold = RESOURCES.includes(action.give) || (next.extensions.includes("cities_knights") && COMMODITIES.includes(action.give));
+      if (!CARD_TYPES.includes(action.give) || (!CARD_TYPES.includes(action.get) && !buyingGold) || (buyingGold && !canSellForGold)) throw new Error("Choose cards in your hand and from the supply.");
       const trackRatio = next.extensions.includes("cities_knights") && COMMODITIES.includes(action.give) && player.progressTracks.trade >= 3 ? 2 : 4;
       const merchantFleetRatio = next.expansions.cities_knights?.merchantFleet?.playerId === playerId && next.expansions.cities_knights.merchantFleet.type === action.give ? 2 : 4;
       const hasGeneralPort = next.board.ports.some((port) => {
@@ -1114,8 +1237,22 @@ export function reduceGame(state, action) {
       const amount = Number(action.amount ?? ratio);
       if (!Number.isInteger(amount) || amount < ratio || action.give === action.get) throw new Error("Choose a valid bank trade and the correct port ratio.");
       if (getCardCount(player, action.give) < amount) throw new Error(`You need ${amount} ${action.give}.`);
+      if (buyingGold) {
+        if ((next.coinBank ?? 0) < 1) throw new Error("The coin supply is empty.");
+        removeCards(player, action.give, amount); changeBankCount(next, action.give, amount); addRiverCoins(next, player, 1);
+        note(next, `${player.name} traded ${amount} ${action.give} for 1 gold coin.`, "trade"); checkVictory(next); break;
+      }
       if (getBankCount(next, action.get) < 1) throw new Error(`The supply has no ${action.get} cards to trade.`);
       removeCards(player, action.give, amount); addCards(player, action.get, 1); changeBankCount(next, action.give, amount); changeBankCount(next, action.get, -1); note(next, `${player.name} traded ${amount} ${action.give} for 1 ${action.get} with the supply.`, "trade"); break;
+    }
+    case "trade_gold": {
+      requireTurn(next, playerId);
+      if (!isRivers(next) || !["main", "paired_action"].includes(next.phase)) throw new Error("Gold trades are available during your Rivers of Catan action phase.");
+      if (player.coins < 2 || player.coinsUsedThisTurn >= 2) throw new Error("Spend two gold for one resource, up to twice per turn.");
+      if (!RESOURCES.includes(action.resource) || next.bank[action.resource] < 1) throw new Error("Choose an available basic resource from the supply.");
+      player.coins -= 2; player.coinsUsedThisTurn++; next.coinBank += 2;
+      player.resources[action.resource]++; next.bank[action.resource]--;
+      updateRiverWealth(next); note(next, `${player.name} spent 2 gold for 1 ${action.resource}.`, "trade"); checkVictory(next); break;
     }
     case "buy_development": {
       requireTurn(next, playerId); if (!["main", "paired_action"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Roll and finish the robber step before buying a card.");
@@ -1210,7 +1347,8 @@ export function reduceGame(state, action) {
       const targetId = Number(action.targetId); const target = playerById(next, targetId);
       if (!target || target.id === playerId) throw new Error("Choose another player for the offer.");
       const giveCount = Number(action.giveCount); const getCount = Number(action.getCount);
-      if (!CARD_TYPES.includes(action.give) || !CARD_TYPES.includes(action.get) || action.give === action.get || !Number.isInteger(giveCount) || !Number.isInteger(getCount) || giveCount < 0 || getCount < 0 || giveCount + getCount === 0) throw new Error("Choose a valid trade offer with at least one card on either side.");
+      const tradeTypes = [...CARD_TYPES, ...(isRivers(next) ? ["coins"] : [])];
+      if (!tradeTypes.includes(action.give) || !tradeTypes.includes(action.get) || action.give === action.get || !Number.isInteger(giveCount) || !Number.isInteger(getCount) || giveCount < 0 || getCount < 0 || giveCount + getCount === 0) throw new Error("Choose a valid trade offer with at least one card on either side.");
       if (getCardCount(player, action.give) < giveCount) throw new Error("You don't have enough cards to offer that trade.");
       next.offerSequence ??= next.offers.reduce((max, offer) => Math.max(max, Number(offer.id) || 0), 0) + 1;
       next.offers.push({ id: next.offerSequence++, from: playerId, to: targetId, give: action.give, giveCount: Number(action.giveCount), get: action.get, getCount: Number(action.getCount) });
@@ -1226,6 +1364,7 @@ export function reduceGame(state, action) {
         if (getCardCount(source, offer.give) < offer.giveCount || getCardCount(player, offer.get) < offer.getCount) throw new Error("One of the players no longer has those cards.");
         removeCards(source, offer.give, offer.giveCount); addCards(player, offer.give, offer.giveCount);
         removeCards(player, offer.get, offer.getCount); addCards(source, offer.get, offer.getCount);
+        if (isRivers(next) && (offer.give === "coins" || offer.get === "coins")) updateRiverWealth(next);
         note(next, `${source.name} and ${player.name} made a trade.`, "trade");
       } else note(next, `${player.name} declined a trade.`, "system");
       break;

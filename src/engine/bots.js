@@ -1,7 +1,7 @@
-import { canPay, COSTS, legalRoads, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalRobberTiles, legalPirateTiles, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js";
+import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalRobberTiles, legalPirateTiles, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js";
 
 function cardTotal(player) { return [...RESOURCES, ...COMMODITIES].reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
-function cardCount(player, type) { return RESOURCES.includes(type) ? player.resources[type] : player.commodities?.[type] ?? 0; }
+function cardCount(player, type) { return RESOURCES.includes(type) ? player.resources[type] : type === "coins" ? player.coins ?? 0 : player.commodities?.[type] ?? 0; }
 
 function openSettlementSites(state) {
   return state.board.vertices.filter((vertex) => !state.players.some((p) => p.structures.some((building) => building.vertex === vertex.id))
@@ -16,7 +16,7 @@ function openSettlementSites(state) {
 function roadThatOpensSite(state, player) {
   const sites = new Set(openSettlementSites(state).map((vertex) => vertex.id));
   const starts = new Set(player.structures.map((building) => building.vertex));
-  for (const edgeId of player.roads) {
+  for (const edgeId of [...player.roads, ...(player.bridges ?? [])]) {
     const edge = state.board.edges[edgeId];
     starts.add(edge.a); starts.add(edge.b);
   }
@@ -38,7 +38,8 @@ function roadThatOpensSite(state, player) {
       const edge = state.board.edges[edgeId];
       if (!edge.tiles.some((tileId) => state.board.tiles[tileId].terrain !== "sea")) continue;
       const other = edge.a === current.vertexId ? edge.b : edge.a;
-      const owner = state.players.find((entry) => entry.roads.includes(edgeId));
+      const owner = state.players.find((entry) => entry.roads.includes(edgeId) || entry.bridges?.includes(edgeId));
+      if (!owner && state.board.bridgeSites?.includes(edgeId)) continue;
       if (owner && owner.id !== player.id) continue;
       if (state.players.some((entry) => (entry.ships ?? []).some((ship) => ship.edge === edgeId))) continue;
       if (state.players.some((entry) => entry.id !== player.id && entry.knights?.some((knight) => knight.vertex === current.vertexId || knight.vertex === (edge.a === current.vertexId ? edge.b : edge.a)))) continue;
@@ -110,13 +111,15 @@ function playerTradeForGoal(state, player, goal) {
 }
 
 function acceptsTrade(state, player, offer) {
-  if (offer.giveCount < 1 || offer.getCount < 1 || player.resources[offer.get] < offer.getCount) return false;
+  if (offer.giveCount < 1 || offer.getCount < 0 || cardCount(player, offer.get) < offer.getCount) return false;
+  if (offer.getCount === 0) return true;
   const goal = currentGoal(state, player);
   if (!goal) return false;
-  const needBefore = Math.max(0, (goal.cost[offer.give] ?? 0) - player.resources[offer.give]);
-  const needAfter = Math.max(0, (goal.cost[offer.give] ?? 0) - (player.resources[offer.give] + offer.giveCount));
-  if (player.resources[offer.get] - offer.getCount < (goal.cost[offer.get] ?? 0)) return false;
-  return needAfter < needBefore || player.resources[offer.give] < 2;
+  if (offer.get === "coins" && cardCount(player, "coins") < offer.getCount) return false;
+  const needBefore = Math.max(0, (goal.cost[offer.give] ?? 0) - cardCount(player, offer.give));
+  const needAfter = Math.max(0, (goal.cost[offer.give] ?? 0) - (cardCount(player, offer.give) + offer.giveCount));
+  if (cardCount(player, offer.get) - offer.getCount < (goal.cost[offer.get] ?? 0)) return false;
+  return needAfter < needBefore || (offer.give === "coins" && state.expansions.traders_barbarians?.scenario === "rivers" && player.coins > 3);
 }
 
 function availableBuilds(state, player) {
@@ -135,6 +138,10 @@ function availableBuilds(state, player) {
   const road = roadThatOpensSite(state, player);
   if ((!legalSpots.length || player.pieces.settlements >= 5) && road && (canPay(player, "road") || state.freeRoads > 0)) {
     candidates.push({ type: "build_road", edgeId: road.edgeId, score: 6 + road.score * 0.05 });
+  }
+  if (state.expansions.traders_barbarians?.scenario === "rivers" && canPay(player, "bridge")) {
+    const bridge = legalBridges(state, player.id)[0];
+    if (bridge !== undefined) candidates.push({ type: "build_bridge", edgeId: bridge, score: 8.5 });
   }
   if (canPay(player, "development") && state.devDeck.length) candidates.push({ type: "buy_development", score: player.difficulty === "hard" ? 7 : 4 });
   if (state.extensions.includes("cities_knights")) {
@@ -303,13 +310,20 @@ export function chooseBotAction(state, playerId) {
     if (fishAction) return fishAction;
     const build = availableBuilds(state, player).sort((a, b) => b.score - a.score)[0];
     if (build) return { ...build, playerId };
-    const trade = bankTradeForGoal(state, player, currentGoal(state, player));
+    const goal = currentGoal(state, player);
+    if (state.expansions.traders_barbarians?.scenario === "rivers" && player.coins >= 2 && player.coinsUsedThisTurn < 2) {
+      const shortage = Object.entries(goal?.cost ?? {}).filter(([resource, needed]) => player.resources[resource] < needed && state.bank[resource] > 0)
+        .sort((a, b) => (player.resources[a[0]] - a[1]) - (player.resources[b[0]] - b[1]))[0]?.[0];
+      if (shortage) return { type: "trade_gold", playerId, resource: shortage };
+    }
+    const trade = bankTradeForGoal(state, player, goal);
     return trade ? { ...trade, playerId } : { type: "end_turn", playerId };
   }
   if (state.phase === "main" && state.currentPlayer === playerId) {
     if (state.dice === null) return { type: "roll", playerId };
     if (player.oldBoot) {
-      const visible = (entry) => entry.structures.reduce((sum, building) => sum + (building.kind === "city" ? 2 : 1) + (building.metropolis ? 2 : 0), 0) + (entry.scenarioVP ?? 0) + (state.awardHolders.road === entry.id ? 2 : 0) + (state.awardHolders.army === entry.id ? 2 : 0);
+      const visible = (entry) => entry.structures.reduce((sum, building) => sum + (building.kind === "city" ? 2 : 1) + (building.metropolis ? 2 : 0), 0) + (entry.scenarioVP ?? 0) + (state.awardHolders.road === entry.id ? 2 : 0) + (state.awardHolders.army === entry.id ? 2 : 0)
+        + (state.expansions.traders_barbarians?.wealthiestId === entry.id ? 1 : 0) - (state.expansions.traders_barbarians?.poorIds?.includes(entry.id) ? 2 : 0);
       const scores = state.players.map(visible); const own = scores[playerId]; const top = Math.max(...scores);
       const target = state.players.find((entry) => entry.id !== playerId && scores[entry.id] >= own);
       if (target && !(own === top && scores.filter((score) => score === top).length === 1)) return { type: "pass_old_boot", targetId: target.id, playerId };
@@ -333,6 +347,11 @@ export function chooseBotAction(state, playerId) {
     if (builds.length) return { ...builds[0], playerId };
 
     const goal = currentGoal(state, player);
+    if (state.expansions.traders_barbarians?.scenario === "rivers" && player.coins >= 2 && player.coinsUsedThisTurn < 2) {
+      const shortage = Object.entries(goal?.cost ?? {}).filter(([resource, needed]) => player.resources[resource] < needed && state.bank[resource] > 0)
+        .sort((a, b) => (player.resources[a[0]] - a[1]) - (player.resources[b[0]] - b[1]))[0]?.[0];
+      if (shortage) return { type: "trade_gold", playerId, resource: shortage };
+    }
     if (player.difficulty !== "easy") {
       const offer = playerTradeForGoal(state, player, goal);
       if (offer) return { ...offer, playerId };

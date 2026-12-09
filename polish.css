@@ -34,3 +34,17 @@
 .fish-token-choices label { display: inline-flex; align-items: center; gap: 4px; border: 1px solid #dfd5c3; border-radius: 999px; background: #fffdf7; padding: 7px 10px; color: #36565a; font-size: 12px; cursor: pointer; }
 .fish-token-choices input { accent-color: #3f8d86; }
 .fish-form .modal-footnote { margin: 0 0 8px; }
+.swamp-label path { fill: none; stroke: #d8f0df; stroke-width: 1.2; stroke-linecap: round; opacity: .8; }
+.swamp-label text { fill: #f1f2d8; text-anchor: middle; font: 700 4px "DM Mono", monospace; letter-spacing: .12em; }
+.extra-number-token { fill: #fff0d5; stroke: #bd9c63; stroke-width: .8; }
+.extra-number-text { fill: #514532; text-anchor: middle; font: 800 4px "DM Mono", monospace; }
+.bridge-site-marker { fill: #f4dba7; stroke: #245965; stroke-width: 1.2; pointer-events: none; }
+.river-coin-line { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line, #e8e1d4); }
+.river-coin-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #eee1b9; color: #9b7836; font-size: 17px; }
+.river-coin-line > span:nth-child(2) { display: grid; gap: 3px; margin-right: auto; }
+.river-coin-line b { color: #425854; font-size: 11px; }
+.river-coin-line small,.river-wealth-status { color: #788883; font-size: 10px; }
+.river-coin-line button { border: 0; border-radius: 999px; background: #e8efe5; padding: 8px 10px; color: #244b46; font-size: 10px; }
+.river-wealth-status { padding-top: 8px; letter-spacing: .03em; }
+.score-coins { display: block; margin-top: 2px; color: #957746; font-size: 9px; font-weight: 500; }
+.module-card:disabled { cursor: not-allowed; opacity: .68; }
