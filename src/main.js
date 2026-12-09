@@ -1,10 +1,10 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalKnightMoves, legalRobberTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js";
-import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js";
-import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js";
-import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js";
-import { chooseBotAction } from "./engine/bots.js";
-import { runBotSimulation } from "./engine/simulation.js";
-import { PeerRoom, makeInviteUrl } from "./engine/network.js";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalVertices, legalKnightVertices, legalKnightMoves, legalRobberTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=1f90115";
+import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=1f90115";
+import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=1f90115";
+import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=1f90115";
+import { chooseBotAction } from "./engine/bots.js?v=1f90115";
+import { runBotSimulation } from "./engine/simulation.js?v=1f90115";
+import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=1f90115";
 
 const app = document.querySelector("#app");
 const statusEl = document.querySelector("#table-status");

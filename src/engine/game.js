@@ -1,5 +1,5 @@
-import { createBoard, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js";
-import { createRuleSet } from "./rules.js";
+import { createBoard, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=1f90115";
+import { createRuleSet } from "./rules.js?v=1f90115";
 
 export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"];
 export const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
