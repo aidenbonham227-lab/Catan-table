@@ -1,5 +1,5 @@
-export const TERRAIN = ["forest", "hills", "pasture", "fields", "mountains", "desert", "sea", "gold_fields", "swamp", "oasis", "castle"];
-export const TERRAIN_LABELS = { forest: "Forest", hills: "Hills", pasture: "Pasture", fields: "Fields", mountains: "Mountains", desert: "Desert", sea: "Sea", gold_fields: "Gold fields", swamp: "Swamp", oasis: "Oasis", castle: "Castle" };
+export const TERRAIN = ["forest", "hills", "pasture", "fields", "mountains", "desert", "sea", "gold_fields", "swamp", "oasis", "castle", "quarry", "glassworks", "trade_castle", "watering_hole"];
+export const TERRAIN_LABELS = { forest: "Forest", hills: "Hills", pasture: "Pasture", fields: "Fields", mountains: "Mountains", desert: "Desert", sea: "Sea", gold_fields: "Gold fields", swamp: "Swamp", oasis: "Oasis", castle: "Castle", quarry: "Quarry", glassworks: "Glassworks", trade_castle: "Castle trade hub", watering_hole: "Watering hole" };
 export const RESOURCE_FOR_TERRAIN = { forest: "wood", hills: "brick", pasture: "sheep", fields: "wheat", mountains: "ore" };
 export const RESOURCE_LABELS = { wood: "Lumber", brick: "Brick", sheep: "Wool", wheat: "Grain", ore: "Ore" };
 const NORMAL_TERRAINS = ["forest", "forest", "forest", "forest", "hills", "hills", "hills", "pasture", "pasture", "pasture", "pasture", "fields", "fields", "fields", "fields", "mountains", "mountains", "mountains", "desert"];

@@ -1,5 +1,6 @@
-import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261209g";
-import { createRuleSet } from "./rules.js?v=20261209g";
+import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261209i";
+import { createRuleSet } from "./rules.js?v=20261209i";
+import { initializeMerchantTrains, isMerchantTrains, legalWagonPlacements, wagonBonusPointsAtVertex, wagonOnRoadCount } from "./scenarios/merchant-trains.js?v=20261209i";
 
 export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"];
 export const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
@@ -26,7 +27,7 @@ function randomIndex(state, length) {
 function blankResources() { return Object.fromEntries(RESOURCES.map((resource) => [resource, 0])); }
 function blankCommodities() { return Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 0])); }
 function makePlayer(id, name, { bot = false, difficulty = "normal", team = null } = {}) {
-  return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), coins: 0, coinsUsedThisTurn: 0, bridges: [], fishTokens: [], fishReplacementAvailable: false, fishReplacementTurn: null, fishExchangeUsedTurn: null, oldBoot: false, pieces: { roads: 0, bridges: 0, ships: 0, settlements: 0, harbors: 0, settlers: 2, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], points: 0, bot, difficulty, team };
+  return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), coins: 0, coinsUsedThisTurn: 0, bridges: [], fishTokens: [], fishReplacementAvailable: false, fishReplacementTurn: null, fishExchangeUsedTurn: null, oldBoot: false, builtThisActionPhase: false, pieces: { roads: 0, bridges: 0, ships: 0, settlements: 0, harbors: 0, settlers: 2, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], points: 0, bot, difficulty, team };
 }
 const note = (state, text, type = "normal") => { state.log.unshift({ text, type, at: Date.now() }); state.log = state.log.slice(0, 36); };
 const playerById = (state, id) => state.players.find((player) => player.id === id);
@@ -53,6 +54,50 @@ function gainBarbarianGold(state, player, amount) {
   player.coins = (player.coins ?? 0) + paid;
   state.coinBank = Math.max(0, (state.coinBank ?? 0) - paid);
   return paid;
+}
+function startWagonVote(state, activePlayerId) {
+  const scenario = state.expansions.traders_barbarians.merchantTrains;
+  const activeIndex = state.players.findIndex((player) => player.id === activePlayerId);
+  const order = Array.from({ length: state.players.length }, (_, offset) => state.players[(activeIndex + offset) % state.players.length].id);
+  scenario.pendingVote = { activePlayerId, order, index: 0, votes: [], legalEdges: legalWagonPlacements(state) };
+  if (!scenario.pendingVote.legalEdges.length) {
+    scenario.pendingVote = null;
+    scenario.wagonSupply = 0;
+    note(state, "No legal place remains for a wagon; the train supply is closed.", "system");
+    endTurn(state);
+    return;
+  }
+  state.phase = "wagon_vote";
+  state.currentPlayer = order[0];
+  note(state, `${state.players[activeIndex].name} earned a wagon. Players vote on where it joins the trains.`, "system");
+}
+
+function finishWagonVote(state) {
+  const scenario = state.expansions.traders_barbarians.merchantTrains;
+  const vote = scenario.pendingVote;
+  const totalVotes = vote.votes.reduce((sum, entry) => sum + entry.wool + entry.wheat, 0);
+  const byPlayer = [...vote.votes].sort((a, b) => (b.wool + b.wheat) - (a.wool + a.wheat));
+  const byLocation = new Map();
+  for (const entry of vote.votes) byLocation.set(entry.edgeId, (byLocation.get(entry.edgeId) ?? 0) + entry.wool + entry.wheat);
+  const locations = [...byLocation.entries()].sort((a, b) => b[1] - a[1]);
+  const majority = byPlayer[0] && byPlayer[0].wool + byPlayer[0].wheat > totalVotes / 2 ? byPlayer[0] : null;
+  let edgeId;
+  if (majority) edgeId = majority.edgeId;
+  else if (locations[0]?.[1] > (locations[1]?.[1] ?? 0)) edgeId = locations[0][0];
+  else if (byPlayer[0] && (byPlayer[0].wool + byPlayer[0].wheat) > (byPlayer[1] ? byPlayer[1].wool + byPlayer[1].wheat : 0)) edgeId = byPlayer[0].edgeId;
+  else edgeId = vote.votes.find((entry) => entry.playerId === vote.activePlayerId)?.edgeId ?? vote.legalEdges[0];
+
+  if (!legalWagonPlacements(state).includes(edgeId)) edgeId = legalWagonPlacements(state)[0];
+  if (edgeId !== undefined) {
+    scenario.wagons.push({ id: scenario.wagons.length, edgeId, playerId: vote.activePlayerId });
+    scenario.wagonSupply--;
+    note(state, `A wagon joined the merchant train on road ${edgeId + 1}.`, "build");
+  }
+  scenario.pendingVote = null;
+  state.currentPlayer = vote.activePlayerId;
+  updateAwards(state);
+  checkVictory(state);
+  if (!state.gameOver) endTurn(state);
 }
 function rollScenarioDice(state) { return 2 + randomIndex(state, 6) + randomIndex(state, 6); }
 function runCoastalBarbarianAttack(state) {
@@ -416,10 +461,11 @@ function drawFishToken(state, player) {
 export function createGame({ names = ["You"], botCount = 3, settings = {}, extensions = ["core"], customMap = null, teams = false, tbScenario } = {}) {
   const rngState = Math.floor(Math.random() * 0x100000000) >>> 0;
   const scenario = tbScenario ?? settings.tbScenario ?? "fishermen";
-  const defaultTarget = extensions.includes("explorers_pirates") ? 8 : extensions.includes("traders_barbarians") && ["caravans", "barbarian_attack"].includes(scenario) ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : 14) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
+  const defaultTarget = extensions.includes("explorers_pirates") ? 8 : extensions.includes("traders_barbarians") && ["caravans", "barbarian_attack", "merchant_trains"].includes(scenario) ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : 14) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
   const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? defaultTarget, tbScenario: scenario, epMission: settings.epMission ?? "land_ho" };
-  if (extensions.includes("traders_barbarians") && !["fishermen", "rivers", "caravans", "barbarian_attack"].includes(options.tbScenario)) throw new Error("That Traders & Barbarians scenario is documented but is not playable yet.");
+  if (extensions.includes("traders_barbarians") && !["fishermen", "rivers", "caravans", "barbarian_attack", "merchant_trains"].includes(options.tbScenario)) throw new Error("That Traders & Barbarians scenario is documented but is not playable yet.");
   if (extensions.includes("traders_barbarians") && options.tbScenario === "barbarian_attack" && (extensions.includes("cities_knights") || extensions.includes("seafarers"))) throw new Error("Barbarian Attack with Cities & Knights or Seafarers needs official combination rules that this version has not implemented yet. Start Barbarian Attack on its own or remove that expansion.");
+  if (extensions.includes("traders_barbarians") && options.tbScenario === "merchant_trains" && (extensions.includes("cities_knights") || extensions.includes("seafarers"))) throw new Error("Merchant Trains combinations need additional wagon and ship or Cities & Knights rules that this version has not implemented yet. Start Merchant Trains on its own or remove that expansion.");
   if (extensions.includes("seafarers") && extensions.includes("explorers_pirates")) throw new Error("Explorers & Pirates uses a different ship system and cannot be combined with Seafarers.");
   if (extensions.includes("explorers_pirates") && (extensions.includes("cities_knights") || extensions.includes("traders_barbarians"))) throw new Error("This Land Ho! adaptation currently supports the core game, teams, and hidden tiles; Cities & Knights and Traders & Barbarians combinations are not implemented yet.");
   if (extensions.includes("explorers_pirates") && options.epMission !== "land_ho") throw new Error("Only the Land Ho! mission is playable in this digital adaptation so far.");
@@ -784,13 +830,14 @@ function legalExplorerShipMoves(state, player) {
 
 function recalculatePoints(state) {
   const caravanEdges = new Set(isCaravans(state) ? state.expansions.traders_barbarians.caravanRoutes.flatMap((route) => route.edges) : []);
-  for (const player of state.players) player.points = player.structures.filter((item) => !isBuildingConquered(state, item)).reduce((sum, item) => sum + (item.kind === "city" || item.kind === "harbor" ? 2 : 1) + (item.metropolis ? 2 : 0) + (isCaravans(state) && state.board.vertices[item.vertex].edges.filter((edgeId) => caravanEdges.has(edgeId)).length >= 2 ? 1 : 0), 0) + player.development.filter((card) => card.type === "victory_point").length + (player.progressCards ?? []).filter((card) => card.victoryPoint).length + (isBarbarianAttack(state) ? Math.floor((player.prisoners ?? 0) / 2) : 0) + (player.scenarioVP ?? 0) + (state.expansions.cities_knights?.merchant?.playerId === player.id ? 1 : 0) + (isRivers(state) && state.expansions.traders_barbarians.wealthiestId === player.id ? 1 : 0) - (isRivers(state) && state.expansions.traders_barbarians.poorIds?.includes(player.id) ? 2 : 0);
+  for (const player of state.players) player.points = player.structures.filter((item) => !isBuildingConquered(state, item)).reduce((sum, item) => sum + (item.kind === "city" || item.kind === "harbor" ? 2 : 1) + (item.metropolis ? 2 : 0) + (isCaravans(state) && state.board.vertices[item.vertex].edges.filter((edgeId) => caravanEdges.has(edgeId)).length >= 2 ? 1 : 0) + wagonBonusPointsAtVertex(state, item.vertex), 0) + player.development.filter((card) => card.type === "victory_point").length + (player.progressCards ?? []).filter((card) => card.victoryPoint).length + (isBarbarianAttack(state) ? Math.floor((player.prisoners ?? 0) / 2) : 0) + (player.scenarioVP ?? 0) + (state.expansions.cities_knights?.merchant?.playerId === player.id ? 1 : 0) + (isRivers(state) && state.expansions.traders_barbarians.wealthiestId === player.id ? 1 : 0) - (isRivers(state) && state.expansions.traders_barbarians.poorIds?.includes(player.id) ? 2 : 0);
   if (state.awardHolders.road !== null) playerById(state, state.awardHolders.road).points += 2;
   if (state.awardHolders.army !== null) playerById(state, state.awardHolders.army).points += 2;
 }
 
 function roadLength(state, player) {
-  const owned = [...player.roads.map((edgeId) => ({ edgeId, type: "road" })), ...(player.bridges ?? []).map((edgeId) => ({ edgeId, type: "road" })), ...(player.ships ?? []).map((ship) => ({ edgeId: ship.edge, type: "ship" }))];
+  const owned = [...player.roads.map((edgeId) => ({ edgeId, segmentId: `r${edgeId}`, type: "road" })), ...(player.bridges ?? []).map((edgeId) => ({ edgeId, segmentId: `b${edgeId}`, type: "road" })), ...(player.ships ?? []).map((ship) => ({ edgeId: ship.edge, segmentId: `s${ship.edge}`, type: "ship" }))];
+  for (const edgeId of player.roads) if (wagonOnRoadCount(state, player.id, edgeId)) owned.push({ edgeId, segmentId: `w${edgeId}`, type: "road" });
   const camelEdges = new Set(isCaravans(state) ? state.expansions.traders_barbarians.caravanRoutes.flatMap((route) => route.edges) : []);
   let best = 0;
   function walk(vertexId, used, lastType, length) {
@@ -799,15 +846,15 @@ function roadLength(state, player) {
     const knight = state.players.flatMap((entry) => (entry.knights ?? []).map((unit) => ({ ...unit, playerId: entry.id }))).find((unit) => unit.vertex === vertexId);
     if (building && building.playerId !== player.id) return;
     if (knight && knight.playerId !== player.id) return;
-    for (const { edgeId, type } of owned) {
+    for (const { edgeId, segmentId, type } of owned) {
       const edge = state.board.edges[edgeId];
-      if (!edge || !state.board.vertices[vertexId].edges.includes(edgeId) || used.has(edgeId)) continue;
+      if (!edge || !state.board.vertices[vertexId].edges.includes(edgeId) || used.has(segmentId)) continue;
       if (lastType && lastType !== type && building?.playerId !== player.id) continue;
       const next = edge.a === vertexId ? edge.b : edge.a;
-      used.add(edgeId); walk(next, used, type, length + 1 + Number(camelEdges.has(edgeId))); used.delete(edgeId);
+      used.add(segmentId); walk(next, used, type, length + 1 + Number(camelEdges.has(edgeId))); used.delete(segmentId);
     }
   }
-  for (const { edgeId, type } of owned) { const edge = state.board.edges[edgeId]; const length = 1 + Number(camelEdges.has(edgeId)); walk(edge.a, new Set([edgeId]), type, length); walk(edge.b, new Set([edgeId]), type, length); }
+  for (const { edgeId, segmentId, type } of owned) { const edge = state.board.edges[edgeId]; const length = 1 + Number(camelEdges.has(edgeId)); walk(edge.a, new Set([segmentId]), type, length); walk(edge.b, new Set([segmentId]), type, length); }
   return best;
 }
 
@@ -1286,7 +1333,7 @@ function nextPlayer(state) {
   const nextTurnPlayer = state.players[(previousIndex + 1) % state.players.length].id;
   state.turn++;
   const previousEntry = playerById(state, previousPlayer);
-  if (previousEntry) previousEntry.coinsUsedThisTurn = 0;
+  if (previousEntry) { previousEntry.coinsUsedThisTurn = 0; previousEntry.builtThisActionPhase = false; }
   state.round = Math.floor(state.turn / state.players.length);
   if ((state.players.length === 5 || state.players.length === 6) && !isExplorersPirates(state)) {
     const pairedPlayer = state.players[(previousIndex + 3) % state.players.length].id;
@@ -1382,6 +1429,7 @@ function placeSettlement(state, player, vertexId, setup) {
   if (!setup) pay(state, player, COSTS.settlement);
   const kind = setupCity ? "city" : setupHarbor ? "harbor" : "settlement";
   player.structures.push({ vertex: vertexId, kind });
+  if (!setup && isMerchantTrains(state) && ["main", "paired_action"].includes(state.phase)) player.builtThisActionPhase = true;
   if (kind === "city") player.pieces.cities++;
   else if (kind === "harbor") player.pieces.harbors++;
   else player.pieces.settlements++;
@@ -1804,7 +1852,7 @@ export function reduceGame(state, action) {
       if (!existing) throw new Error("A city upgrades one of your settlements.");
       if (player.pieces.cities >= 4) throw new Error("You have used all four city pieces.");
       if (!canPay(player, "city")) throw new Error("A city costs two grain and three ore.");
-      pay(next, player, COSTS.city); existing.kind = "city"; player.pieces.cities++; player.pieces.settlements--; if (isCaravans(next)) player.caravanDue = true; note(next, `${player.name} upgraded a settlement to a city.`, "build");
+      pay(next, player, COSTS.city); existing.kind = "city"; player.pieces.cities++; player.pieces.settlements--; if (isCaravans(next)) player.caravanDue = true; if (isMerchantTrains(next) && ["main", "paired_action"].includes(next.phase)) player.builtThisActionPhase = true; note(next, `${player.name} upgraded a settlement to a city.`, "build");
       if (isBarbarianAttack(next)) runCoastalBarbarianAttack(next);
       if (next.phase === "between_build" && next.betweenBuildMode === "single") {
         advanceBetweenBuild(next, playerId);
@@ -1940,7 +1988,7 @@ export function reduceGame(state, action) {
         const edge = next.board.edges[port.edge];
         return !port.resource && [edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.vertex === vertexId && !isBuildingConquered(next, building)));
       });
-      const portTradeRatio = spendingGold ? 2 : sellingForGold ? (isBarbarianAttack(next) ? portRatio(next, player, action.give) : 3) : isExplorersPirates(next) && RESOURCES.includes(action.give) ? 3 : RESOURCES.includes(action.give) ? portRatio(next, player, action.give) : hasGeneralPort ? 3 : 4;
+      const portTradeRatio = spendingGold ? 2 : sellingForGold ? (isBarbarianAttack(next) ? portRatio(next, player, action.give) : hasGeneralPort ? 3 : 4) : isExplorersPirates(next) && RESOURCES.includes(action.give) ? 3 : RESOURCES.includes(action.give) ? portRatio(next, player, action.give) : hasGeneralPort ? 3 : 4;
       const merchantRatio = state.expansions.cities_knights?.merchant?.playerId === playerId && state.expansions.cities_knights.merchant.resource === action.give ? 2 : 4;
       const ratio = Math.min(Number(next.settings.tradeRatio), portTradeRatio, trackRatio, merchantFleetRatio, merchantRatio);
       const amount = Number(action.amount ?? ratio);
@@ -1968,7 +2016,7 @@ export function reduceGame(state, action) {
     }
     case "trade_gold": {
       requireTurn(next, playerId);
-      if ((!isRivers(next) && !isExplorersPirates(next)) || !["main", "paired_action"].includes(next.phase)) throw new Error("Gold trades are available during a supported gold scenario's action phase.");
+      if ((!isRivers(next) && !isExplorersPirates(next) && !isBarbarianAttack(next)) || !["main", "paired_action"].includes(next.phase)) throw new Error("Gold trades are available during a supported gold scenario's action phase.");
       if (player.coins < 2 || player.coinsUsedThisTurn >= 2) throw new Error("Spend two gold for one resource, up to twice per turn.");
       if (!RESOURCES.includes(action.resource) || next.bank[action.resource] < 1) throw new Error("Choose an available basic resource from the supply.");
       player.coins -= 2; player.coinsUsedThisTurn++; next.coinBank += 2;
@@ -2171,6 +2219,12 @@ export function reduceGame(state, action) {
           next.phase = "barbarian_movement";
           note(next, `${player.name} may move each knight up to three edges, then expel barbarians from the coast.`, "system");
         }
+        else if (isMerchantTrains(next)) {
+          if (player.builtThisActionPhase && next.expansions.traders_barbarians.merchantTrains.wagonSupply > 0) {
+            player.builtThisActionPhase = false;
+            startWagonVote(next, playerId);
+          } else endTurn(next);
+        }
         else if (next.extensions.includes("cities_knights") && player.progressCards.length > 4) next.phase = "progress_discard";
         else {
           const camelDue = Boolean(player.caravanDue); player.caravanDue = false;
@@ -2184,6 +2238,25 @@ export function reduceGame(state, action) {
       requireTurn(next, playerId);
       if (!isExplorersPirates(next) || next.phase !== "movement") throw new Error("Finish the movement phase after your ships are done.");
       endTurn(next);
+      break;
+    }
+    case "submit_wagon_vote": {
+      if (!isMerchantTrains(next) || next.phase !== "wagon_vote") throw new Error("There is no Merchant Trains wagon vote in progress.");
+      const vote = next.expansions.traders_barbarians.merchantTrains.pendingVote;
+      if (!vote || vote.order[vote.index] !== playerId || next.currentPlayer !== playerId) throw new Error("Wait for your place in the wagon vote.");
+      const edgeId = Number(action.edgeId);
+      const wool = Number(action.wool ?? 0);
+      const wheat = Number(action.wheat ?? 0);
+      if (!vote.legalEdges.includes(edgeId)) throw new Error("Choose one of the open edges shown for the wagon vote.");
+      if (!Number.isInteger(wool) || !Number.isInteger(wheat) || wool < 0 || wheat < 0 || wool > player.resources.sheep || wheat > player.resources.wheat) throw new Error("Bid only wool and grain cards you hold.");
+      player.resources.sheep -= wool; next.bank.sheep += wool;
+      player.resources.wheat -= wheat; next.bank.wheat += wheat;
+      vote.votes.push({ playerId, edgeId, wool, wheat });
+      if (vote.index + 1 < vote.order.length) {
+        vote.index++;
+        next.currentPlayer = vote.order[vote.index];
+        note(next, `${next.players.find((entry) => entry.id === next.currentPlayer).name} votes on the wagon placement.`, "system");
+      } else finishWagonVote(next);
       break;
     }
     case "chat": {

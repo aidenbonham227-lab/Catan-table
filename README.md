@@ -15,7 +15,7 @@ GitHub Pages deploys from `main` through `.github/workflows/deploy.yml`.
 - 5–6 player paired action turns and an experimental 7–8 player mode with larger banks, decks, and a one-build between-turn phase. The 7–8 rules are a house variant, not official CATAN rules.
 - Seafarers mechanics currently include ships, ship movement, gold fields, a pirate, island discovery, and a generated archipelago board. The official scenario boards and all scenario-specific objectives are not implemented.
 - Cities & Knights mechanics currently include the setup city, commodities, city improvements and metropolises, knights, city walls, barbarian attacks, and progress cards. Tied defense rewards, out-of-turn progress-card hand limits, and stronger-knight displacement with forced relocation are enforced; robber-chasing and some expansion combinations still need work.
-- Traders & Barbarians' Fishermen of Catan is playable with the lake, six numbered fishing grounds, fish-token production and spending, the Old Boot, and supported Seafarers/Cities & Knights combinations. Fish hands cap at seven; an overflow draw offers an optional token replacement on that player's next turn. The Old Boot can be passed during the holder's turn.
+- Traders & Barbarians' five scenarios are playable as procedural adaptations: Fishermen of Catan, Rivers of Catan, The Caravans, Barbarian Attack, and Merchant Trains. Their printed layouts and some official expansion combinations are still incomplete. Merchant Trains has a watering hole, wagon voting, non-branching wagon trains, route scoring, building bonuses, and a 12-point target.
 - The Caravans has a playable digital adaptation with generated oasis and camel routes, wool/grain voting, camel settlement bonuses, and doubled Longest Road segments on camel paths. Printed layouts, route merging, and some combination rules remain incomplete.
 - Rivers of Catan has swamps, bridge sites, legal bridge building and Longest Route scoring, setup and river coin rewards, player/bank coin trades, twice-per-turn resource purchases, and Wealthiest/Poor scoring. Its river path is generated for the selected board and does not reproduce the printed scenario layout.
 - Barbarian Attack is playable as a generated-map adaptation with its starting city, coastal attacks and conquest, gold trades, instant-use card deck, knight movement, prisoner battles, and 12-point target. It does not yet reproduce the printed map or official Cities & Knights/Seafarers combinations.
@@ -26,7 +26,7 @@ GitHub Pages deploys from `main` through `.github/workflows/deploy.yml`.
 
 ## Still in progress
 
-The Traders & Barbarians merchant-trains scenario remains a rule reference. Land Ho! is a partial adaptation; the other Explorers & Pirates missions, printed boards, and expansion combinations are still incomplete. Seafarers' official scenarios, public community-map browsing, several advanced Cities & Knights interactions, exact printed Rivers, Caravans, and Barbarian Attack boards, and a dedicated shared online save service also remain incomplete. Module cards label mechanics that are partial or unavailable.
+Expansion coverage is not complete yet. Seafarers' printed scenario objectives and maps, four Explorers & Pirates missions, some advanced Cities & Knights interactions, official expansion combinations, exact printed Traders & Barbarians maps, public community-map browsing, and a dedicated shared online save service remain in progress. The game labels unsupported modes and blocks combinations that it cannot safely run.
 
 ## Architecture
 

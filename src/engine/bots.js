@@ -1,4 +1,5 @@
-import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261209g";
+import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261209i";
+import { legalWagonPlacements, wagonBonusPointsAtVertex } from "./scenarios/merchant-trains.js?v=20261209i";
 
 function cardTotal(player) { return [...RESOURCES, ...COMMODITIES].reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
 function cardCount(player, type) { return RESOURCES.includes(type) ? player.resources[type] : type === "coins" ? player.coins ?? 0 : player.commodities?.[type] ?? 0; }
@@ -312,6 +313,23 @@ export function chooseBotAction(state, playerId) {
   if (!player?.bot || state.gameOver) return null;
 
   const barbarianScenario = state.expansions.traders_barbarians?.scenario === "barbarian_attack";
+  if (state.expansions.traders_barbarians?.scenario === "merchant_trains") {
+    if (state.phase === "wagon_vote" && state.currentPlayer === playerId) {
+      const legal = state.expansions.traders_barbarians.merchantTrains.pendingVote?.legalEdges ?? legalWagonPlacements(state);
+      const ranked = legal.map((edgeId) => {
+        const edge = state.board.edges[edgeId];
+        const createsBonus = [edge.a, edge.b].some((vertexId) => wagonBonusPointsAtVertex(state, vertexId) === 0
+          && state.board.vertices[vertexId].edges.filter((id) => state.expansions.traders_barbarians.merchantTrains.wagons.some((wagon) => wagon.edgeId === id)).length === 1
+          && state.players.some((entry) => entry.structures.some((building) => building.vertex === vertexId)));
+        const extendsRoad = state.players.some((entry) => entry.roads.some((id) => state.board.edges[id].a === edge.a || state.board.edges[id].b === edge.a || state.board.edges[id].a === edge.b || state.board.edges[id].b === edge.b));
+        return { edgeId, score: Number(createsBonus) * 8 + Number(extendsRoad) * 2 - Number(state.expansions.traders_barbarians.merchantTrains.startingEdges.includes(edgeId)) * 0.2 };
+      }).sort((a, b) => b.score - a.score || a.edgeId - b.edgeId);
+      const chosen = ranked[0];
+      if (!chosen) return null;
+      const canBid = player.difficulty === "hard" && chosen.score >= 8 ? 1 : 0;
+      return { type: "submit_wagon_vote", playerId, edgeId: chosen.edgeId, wool: Math.min(canBid, player.resources.sheep), wheat: 0 };
+    }
+  }
   if (barbarianScenario && state.phase === "barbarian_card" && state.pendingBarbarianCard?.playerId === playerId) {
     const coastal = state.board.coastalOrder.map((tileId) => state.board.tiles[tileId]);
     const card = state.pendingBarbarianCard.type;
