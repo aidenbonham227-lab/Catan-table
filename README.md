@@ -19,14 +19,14 @@ GitHub Pages deploys from `main` through `.github/workflows/deploy.yml`.
 - The Caravans has a playable digital adaptation with generated oasis and camel routes, wool/grain voting, camel settlement bonuses, and doubled Longest Road segments on camel paths. Printed layouts, route merging, and some combination rules remain incomplete.
 - Rivers of Catan has swamps, bridge sites, legal bridge building and Longest Route scoring, setup and river coin rewards, player/bank coin trades, twice-per-turn resource purchases, and Wealthiest/Poor scoring. Its river path is generated for the selected board and does not reproduce the printed scenario layout.
 - Barbarian Attack is playable as a generated-map adaptation with its starting city, coastal attacks and conquest, gold trades, instant-use card deck, knight movement, prisoner battles, and 12-point target. It does not yet reproduce the printed map or official Cities & Knights/Seafarers combinations.
-- Explorers & Pirates has playable Land Ho! and Pirate Lairs adaptations. Pirate Lairs adds paid crews, hidden lairs, capture battles, mission scoring, pirate placement and chasing, tribute, and gold-field production. Both boards use generated layouts and open setup; harbor-basin crew storage, the Fish and Spices missions, the combined mission, printed layouts, and E&P combinations are still in progress.
+- Explorers & Pirates has generated adaptations for Land Ho!, Pirate Lairs, Fish for Catan, Spices for Catan, and a clearly labeled combined house variant. The later modes add crew teams, lair battles, fish hauls, spice villages and abilities, cargo delivery at a Council hex, and mission scoring. Printed mission layouts, harbor-basin cargo storage, exact official scoring details, and E&P combinations with Cities & Knights or Traders & Barbarians remain in progress.
 - Teams and hidden-tile view, configurable house rules and timers, chat, spectators, local save/resume, action replays, sound, colorblind palette, and responsive layout.
 - Custom map editor with shape and size controls, terrain, number, port settings, local map saves, JSON import/export, share links, and a balance estimate.
 - Searchable rule summaries with official rulebook links. The app's summaries are written in original wording; they are not a copy of the full rulebooks.
 
 ## Still in progress
 
-Expansion coverage is not complete yet. Seafarers' printed scenario objectives and maps, three Explorers & Pirates missions and harbor-basin crew storage, some advanced Cities & Knights interactions, official expansion combinations, exact printed Traders & Barbarians maps, public community-map browsing, and a dedicated shared online save service remain in progress. The game labels unsupported modes and blocks combinations that it cannot safely run.
+Expansion coverage is not complete yet. Seafarers' printed scenario objectives and maps, some advanced Cities & Knights interactions, official expansion combinations, exact printed Traders & Barbarians maps, public community-map browsing, harbor-basin cargo storage, and a dedicated shared online save service remain in progress. The game labels unsupported combinations and keeps generated scenario layouts distinct from official printed setups.
 
 ## Architecture
 

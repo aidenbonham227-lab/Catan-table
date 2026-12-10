@@ -1,12 +1,12 @@
-import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261209j";
-import { createRuleSet } from "./rules.js?v=20261209j";
-import { initializeMerchantTrains, isMerchantTrains, legalWagonPlacements, wagonBonusPointsAtVertex, wagonOnRoadCount } from "./scenarios/merchant-trains.js?v=20261209j";
+import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261210a";
+import { createRuleSet } from "./rules.js?v=20261210a";
+import { initializeMerchantTrains, isMerchantTrains, legalWagonPlacements, wagonBonusPointsAtVertex, wagonOnRoadCount } from "./scenarios/merchant-trains.js?v=20261210a";
 
 export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"];
 export const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
 export const COMMODITIES = ["paper", "cloth", "coin"];
 export const CARD_TYPES = [...RESOURCES, ...COMMODITIES];
-export const COSTS = { road: { wood: 1, brick: 1 }, bridge: { wood: 1, brick: 2 }, ship: { wood: 1, sheep: 1 }, settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 }, harbor: { wheat: 2, ore: 2 }, crew: { sheep: 1, ore: 1 }, city: { wheat: 2, ore: 3 }, development: { sheep: 1, wheat: 1, ore: 1 }, knight: { sheep: 1, ore: 1 }, activate_knight: { wheat: 1 } };
+export const COSTS = { road: { wood: 1, brick: 1 }, bridge: { wood: 1, brick: 2 }, ship: { wood: 1, sheep: 1 }, settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 }, harbor: { sheep: 2, ore: 2 }, crew: { sheep: 1, ore: 1 }, city: { wheat: 2, ore: 3 }, development: { sheep: 1, wheat: 1, ore: 1 }, knight: { sheep: 1, ore: 1 }, activate_knight: { wheat: 1 } };
 export const RESOURCE_GLYPHS = { wood: "♣", brick: "▰", sheep: "❋", wheat: "✳", ore: "◆" };
 export const CARD_NAMES = { knight: "Knight", victory_point: "Victory point", monopoly: "Monopoly", year_of_plenty: "Year of plenty", road_building: "Road building" };
 const DEVELOPMENT_DECK = [...Array(14).fill("knight"), ...Array(5).fill("victory_point"), ...Array(2).fill("monopoly"), ...Array(2).fill("year_of_plenty"), ...Array(2).fill("road_building")];
@@ -43,6 +43,12 @@ function isCaravans(state) { return state.extensions.includes("traders_barbarian
 function isBarbarianAttack(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "barbarian_attack"; }
 function isExplorersPirates(state) { return state.extensions.includes("explorers_pirates"); }
 function epMission(state) { return state.expansions.explorers_pirates?.mission ?? "land_ho"; }
+function epHasLairs(state) { return ["pirate_lairs", "fish_for_catan", "spices_for_catan", "explorers_pirates"].includes(epMission(state)); }
+function epHasFish(state) { return ["fish_for_catan", "spices_for_catan", "explorers_pirates"].includes(epMission(state)); }
+function epHasSpices(state) { return ["spices_for_catan", "explorers_pirates"].includes(epMission(state)); }
+function epAbilityCount(state, playerId, ability) {
+  return state.board.tiles.filter((tile) => tile.feature === "spice_farm" && tile.missionAbility === ability && tile.spiceCrewOwners?.includes(playerId)).length;
+}
 function gainExplorerGold(state, player, amount) {
   const paid = Math.min(Math.max(0, amount), Math.max(0, state.coinBank ?? 0));
   player.coins = (player.coins ?? 0) + paid;
@@ -50,16 +56,16 @@ function gainExplorerGold(state, player, amount) {
   return paid;
 }
 export function legalExplorerPirateTiles(state, playerId = state.currentPlayer) {
-  if (!isExplorersPirates(state) || epMission(state) === "land_ho") return [];
+  if (!isExplorersPirates(state) || !epHasLairs(state)) return [];
   const home = new Set(state.board.tiles.filter((tile) => tile.homeIsland).map((tile) => tile.id));
   const mayReplaceExisting = state.expansions.explorers_pirates?.piratePlayerId !== playerId;
-  const sea = state.board.tiles.filter((tile) => tile.terrain === "sea" && (tile.id !== state.board.pirate || mayReplaceExisting));
+  const sea = state.board.tiles.filter((tile) => tile.terrain === "sea" && tile.feature !== "council" && (tile.id !== state.board.pirate || mayReplaceExisting));
   const safe = sea.filter((tile) => !tile.edges.some((edgeId) => state.board.edges[edgeId].tiles.some((otherId) => otherId !== tile.id && home.has(otherId))));
   return safe.map((tile) => tile.id);
 }
 export function legalExplorerPirateBattleShips(state, playerId) {
   const expansion = state.expansions.explorers_pirates;
-  if (!isExplorersPirates(state) || epMission(state) !== "pirate_lairs" || state.phase !== "movement" || state.board.pirate == null || expansion.piratePlayerId === playerId) return [];
+  if (!isExplorersPirates(state) || !epHasLairs(state) || state.phase !== "movement" || state.board.pirate == null || expansion.piratePlayerId === playerId) return [];
   const pirateTile = state.board.tiles[state.board.pirate];
   return (playerById(state, playerId)?.ships ?? []).filter((ship) => ship.movedTurn !== state.turn && ship.pirateAttemptTurn !== state.turn && state.board.edges[ship.edge]?.tiles.includes(pirateTile.id));
 }
@@ -81,7 +87,7 @@ function resolveExplorerLairs(state, player) {
     for (const playerId of involved) {
       const participant = playerById(state, playerId);
       gainExplorerGold(state, participant, 2);
-      if (involved.length > 1) advanceExplorerMission(state, participant);
+      advanceExplorerMission(state, participant);
       note(state, `${participant.name} helped capture a pirate lair, gained 2 gold, and advanced the Pirate Lairs mission.`, "build");
     }
     let heroes = involved.map((playerId) => {
@@ -117,7 +123,11 @@ function isBuildingConquered(state, building) {
 function blockedByUncapturedLair(state, tileId) {
   const tile = state.board.tiles[tileId];
   const lair = state.expansions.explorers_pirates?.pirateLairs?.[tileId];
-  return isExplorersPirates(state) && epMission(state) === "pirate_lairs" && tile?.feature === "lair" && lair && !lair.captured;
+  return isExplorersPirates(state) && epHasLairs(state) && tile?.feature === "lair" && lair && !lair.captured;
+}
+function blockedByUnvisitedSpice(state, playerId, tileId) {
+  const tile = state.board.tiles[tileId];
+  return epHasSpices(state) && tile?.feature === "spice_farm" && !tile.spiceCrewOwners?.includes(playerId);
 }
 function refreshConqueredTiles(state) {
   for (const tile of state.board.tiles) if (isBarbarianAttack(state) && Number.isInteger(tile.barbarianCount)) tile.conquered = tile.barbarianCount >= 3;
@@ -535,14 +545,14 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   const rngState = Math.floor(Math.random() * 0x100000000) >>> 0;
   const scenario = tbScenario ?? settings.tbScenario ?? "fishermen";
   const epMissionOption = settings.epMission ?? "land_ho";
-  const defaultTarget = extensions.includes("explorers_pirates") ? epMissionOption === "land_ho" ? 8 : epMissionOption === "pirate_lairs" ? 12 : 15 : extensions.includes("traders_barbarians") && ["caravans", "barbarian_attack", "merchant_trains"].includes(scenario) ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : 14) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
+  const defaultTarget = extensions.includes("explorers_pirates") ? epMissionOption === "land_ho" ? 8 : epMissionOption === "pirate_lairs" ? 12 : epMissionOption === "explorers_pirates" ? 17 : 15 : extensions.includes("traders_barbarians") && ["caravans", "barbarian_attack", "merchant_trains"].includes(scenario) ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : 14) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
   const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? defaultTarget, tbScenario: scenario, epMission: epMissionOption };
   if (extensions.includes("traders_barbarians") && !["fishermen", "rivers", "caravans", "barbarian_attack", "merchant_trains"].includes(options.tbScenario)) throw new Error("That Traders & Barbarians scenario is documented but is not playable yet.");
   if (extensions.includes("traders_barbarians") && options.tbScenario === "barbarian_attack" && (extensions.includes("cities_knights") || extensions.includes("seafarers"))) throw new Error("Barbarian Attack with Cities & Knights or Seafarers needs official combination rules that this version has not implemented yet. Start Barbarian Attack on its own or remove that expansion.");
   if (extensions.includes("traders_barbarians") && options.tbScenario === "merchant_trains" && (extensions.includes("cities_knights") || extensions.includes("seafarers"))) throw new Error("Merchant Trains combinations need additional wagon and ship or Cities & Knights rules that this version has not implemented yet. Start Merchant Trains on its own or remove that expansion.");
   if (extensions.includes("seafarers") && extensions.includes("explorers_pirates")) throw new Error("Explorers & Pirates uses a different ship system and cannot be combined with Seafarers.");
   if (extensions.includes("explorers_pirates") && (extensions.includes("cities_knights") || extensions.includes("traders_barbarians"))) throw new Error("This Land Ho! adaptation currently supports the core game, teams, and hidden tiles; Cities & Knights and Traders & Barbarians combinations are not implemented yet.");
-  if (extensions.includes("explorers_pirates") && !["land_ho", "pirate_lairs"].includes(options.epMission)) throw new Error("This Explorers & Pirates mission is documented but is not playable yet.");
+  if (extensions.includes("explorers_pirates") && !["land_ho", "pirate_lairs", "fish_for_catan", "spices_for_catan", "explorers_pirates"].includes(options.epMission)) throw new Error("Choose one of the five Explorers & Pirates mission modes.");
   const players = names.map((name, index) => makePlayer(index, name || `Player ${index + 1}`));
   const desired = Math.min(8, Math.max(players.length, names.length + botCount));
   while (players.length < desired) players.push(makePlayer(players.length, `Bot ${players.length}`, { bot: true, difficulty: options.botDifficulty }));
@@ -589,7 +599,7 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
     for (const playerId of state.setupOrder) {
       const player = playerById(state, playerId);
       state.currentPlayer = playerId;
-      const spots = legalVertices(state, playerId, true).map((vertexId) => ({ vertexId, score: state.board.vertices[vertexId].tiles.reduce((sum, tileId) => sum + pipValue(state.board.tiles[tileId].number), 0) })).sort((a, b) => b.score - a.score);
+      const spots = legalVertices(state, playerId, true).filter((vertexId) => legalRoads(state, playerId, vertexId).length > 0).map((vertexId) => ({ vertexId, score: state.board.vertices[vertexId].tiles.reduce((sum, tileId) => sum + pipValue(state.board.tiles[tileId].number), 0) })).sort((a, b) => b.score - a.score);
       const chosen = spots[randomIndex(state, Math.min(3, spots.length))];
       if (!chosen) throw new Error("The board ran out of legal setup spots.");
       placeSettlement(state, player, chosen.vertexId, true);
@@ -621,7 +631,7 @@ export function legalVertices(state, playerId, setup = false) {
   if (!setup && player.pieces.settlements >= 5) return [];
   return state.board.vertices.filter((vertex) => {
     const landTiles = vertex.tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.terrain !== "sea");
-    if (!landTiles.length || landTiles.some((tile) => isBarbarianAttack(state) && tile.conquered) || landTiles.some((tile) => blockedByUncapturedLair(state, tile.id))) return false;
+    if (!landTiles.length || landTiles.some((tile) => isBarbarianAttack(state) && tile.conquered) || landTiles.some((tile) => blockedByUncapturedLair(state, tile.id) || (!setup && blockedByUnvisitedSpice(state, playerId, tile.id)))) return false;
     if (isExplorersPirates(state) && !setup && landTiles.some((tile) => tile.islandId && !tile.homeIsland && !(state.expansions.explorers_pirates?.revealedTiles ?? []).includes(tile.id))) return false;
     if (setup && (state.extensions.includes("seafarers") || isExplorersPirates(state)) && !landTiles.some((tile) => tile.homeIsland)) return false;
     if (setup && isExplorersPirates(state) && state.setupIndex < state.players.length
@@ -750,7 +760,7 @@ export function legalRoads(state, playerId, setupVertex = null) {
     if (isRivers(state) && state.board.bridgeSites?.includes(edge.id)) return false;
     if (!edge.tiles.some((tileId) => state.board.tiles[tileId].terrain !== "sea")) return false;
     if (isBarbarianAttack(state) && edge.tiles.some((tileId) => state.board.tiles[tileId].conquered)) return false;
-    if (edge.tiles.some((tileId) => blockedByUncapturedLair(state, tileId))) return false;
+    if (edge.tiles.some((tileId) => blockedByUncapturedLair(state, tileId) || blockedByUnvisitedSpice(state, playerId, tileId))) return false;
     if (isExplorersPirates(state) && edgeTouchesUnexploredIsland(state, edge.id)) return false;
     if (!isExplorersPirates(state) && state.players.some((entry) => (entry.ships ?? []).some((ship) => ship.edge === edge.id))) return false;
     if (isExplorersPirates(state) && state.players.reduce((sum, entry) => sum + (entry.ships ?? []).filter((ship) => ship.edge === edge.id).length, 0) >= 2) return false;
@@ -887,6 +897,7 @@ function legalExplorerShips(state, player, ignoreEdge = null) {
   return state.board.edges.filter((edge) => {
     if (edge.id === ignoreEdge) return false;
     if (!edgeHasSea(state, edge.id) || edgeTouchesUnexploredIsland(state, edge.id)) return false;
+    if (player.ships.some((ship) => ship.edge === edge.id && edge.id !== ignoreEdge)) return false;
     if (occupants(edge.id) >= 2) return false;
     return [edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId));
   }).map((edge) => edge.id);
@@ -899,6 +910,7 @@ function legalExplorerShipMoves(state, player) {
     const adjacent = new Set([edge.a, edge.b]);
     return state.board.edges.filter((target) => target.id !== edge.id && edgeHasSea(state, target.id)
       && [target.a, target.b].some((vertexId) => adjacent.has(vertexId))
+      && !player.ships.some((other) => other !== ship && other.edge === target.id)
       && state.players.reduce((sum, entry) => sum + entry.ships.filter((other) => other.edge === target.id).length, 0) < 2)
       .filter((target) => {
         const expansion = state.expansions.explorers_pirates;
@@ -1404,7 +1416,7 @@ function finishRolledDice(state, total, playerId) {
       if (victims.length) { state.phase = "steal"; note(state, "A 7! Choose a player with resource cards to lose one at random.", "warning"); }
       else { state.phase = "main"; note(state, "A 7! No opponent has a resource card to steal.", "system"); }
     }
-    else if (isExplorersPirates(state) && epMission(state) === "pirate_lairs" && legalExplorerPirateTiles(state).length) { state.phase = "ep_pirate_move"; note(state, "Discards are complete. Activate your pirate ship on a remote sea hex.", "warning"); }
+    else if (isExplorersPirates(state) && epHasLairs(state) && legalExplorerPirateTiles(state).length) { state.phase = "ep_pirate_move"; note(state, "Discards are complete. Activate your pirate ship on a remote sea hex.", "warning"); }
     else if (isExplorersPirates(state)) { state.phase = "main"; note(state, "Discards are complete; this Explorers & Pirates mission has no robber.", "system"); }
     else if (state.extensions.includes("cities_knights") && !state.barbarianAttacks) { state.phase = "main"; note(state, "The robber is inactive until the first barbarian attack.", "system"); }
     else { state.phase = "move_robber"; }
@@ -1462,7 +1474,7 @@ function nextPlayer(state) {
   state.currentPlayer = nextTurnPlayer;
   state.phase = "main"; state.dice = null; state.usedDevelopment = false; state.freeRoads = 0;
   const nextEntry = playerById(state, nextTurnPlayer);
-  if (isExplorersPirates(state)) { if (nextEntry) nextEntry.movingShipEdge = null; for (const ship of nextEntry?.ships ?? []) ship.movementLeft = 4; }
+  if (isExplorersPirates(state)) { if (nextEntry) nextEntry.movingShipEdge = null; const swiftVoyage = nextEntry ? Math.min(2, epAbilityCount(state, nextEntry.id, "swift_voyage")) : 0; for (const ship of nextEntry?.ships ?? []) ship.movementLeft = 4 + swiftVoyage; }
   state.offers = state.offers.filter((offer) => offer.from !== previousPlayer);
   const player = currentPlayer(state);
   note(state, `${player.name}'s turn.`, "system");
@@ -1631,7 +1643,7 @@ function discardCards(state, player, selection) {
       if (victims.length) { state.phase = "steal"; note(state, "Discards are complete. Choose a player with resource cards to lose one at random.", "warning"); }
       else { state.phase = "main"; note(state, "Discards are complete; no opponent has a resource card to steal.", "system"); }
     }
-    else if (isExplorersPirates(state) && epMission(state) === "pirate_lairs" && legalExplorerPirateTiles(state).length) { state.phase = "ep_pirate_move"; note(state, "Discards are complete. Activate your pirate ship on a remote sea hex.", "warning"); }
+    else if (isExplorersPirates(state) && epHasLairs(state) && legalExplorerPirateTiles(state).length) { state.phase = "ep_pirate_move"; note(state, "Discards are complete. Activate your pirate ship on a remote sea hex.", "warning"); }
     else if (isExplorersPirates(state)) { state.phase = "main"; note(state, "The discard step is complete; this Explorers & Pirates mission has no robber.", "system"); }
     else if (state.extensions.includes("cities_knights") && !state.barbarianAttacks) { state.phase = "main"; note(state, "The robber is inactive until the first barbarian attack.", "system"); }
     else state.phase = "move_robber";
@@ -1913,11 +1925,12 @@ export function reduceGame(state, action) {
       break;
     }
     case "move_ep_pirate": {
-      if (!isExplorersPirates(next) || epMission(next) !== "pirate_lairs" || next.phase !== "ep_pirate_move" || next.currentPlayer !== playerId) throw new Error("Activate the pirate ship after discards on a 7.");
+      if (!isExplorersPirates(next) || !epHasLairs(next) || next.phase !== "ep_pirate_move" || next.currentPlayer !== playerId) throw new Error("Activate the pirate ship after discards on a 7.");
       const tileId = Number(action.tileId);
       if (!legalExplorerPirateTiles(next).includes(tileId)) throw new Error("Choose a remote sea hex for the pirate ship.");
       next.board.pirate = tileId;
       next.expansions.explorers_pirates.piratePlayerId = playerId;
+      if (next.board.tiles[tileId].feature === "fish_shoal" && next.board.tiles[tileId].fishHaul) { next.board.tiles[tileId].fishHaul = false; next.expansions.explorers_pirates.fishHaulSupply++; }
       const edgeIds = new Set(next.board.tiles[tileId].edges);
       const victims = next.players.filter((entry) => entry.id !== playerId && entry.ships.some((ship) => edgeIds.has(ship.edge)) && (RESOURCES.some((resource) => entry.resources[resource] > 0) || (entry.coins ?? 0) > 0));
       if (victims.length) {
@@ -1940,26 +1953,29 @@ export function reduceGame(state, action) {
       requireTurn(next, playerId);
       if (next.phase !== "movement") throw new Error("Chase a pirate during your movement phase.");
       const edgeId = Number(action.edgeId);
-      const ship = player.ships.find((entry) => entry.edge === edgeId);
-      if (!legalExplorerPirateBattleShips(next, playerId).some((entry) => entry.edge === edgeId)) throw new Error("Choose a battle-ready ship beside an opponent's pirate ship.");
+      const ship = legalExplorerPirateBattleShips(next, playerId).find((entry) => entry.edge === edgeId);
+      if (!ship) throw new Error("Choose a battle-ready ship beside an opponent's pirate ship.");
       ship.pirateAttemptTurn = next.turn;
       const roll = randomIndex(next, 6) + 1;
-      if (roll === 6) {
+      const pirateBonusTiles = next.board.tiles.filter((tile) => tile.feature === "spice_farm" && tile.missionAbility === "pirate_bonus" && tile.spiceCrewOwners?.includes(playerId));
+      const succeeds = roll === 6 || pirateBonusTiles.some((tile) => tile.number === roll) || (pirateBonusTiles.length >= 2 && roll >= 4);
+      if (succeeds) {
         next.board.pirate = null;
         next.expansions.explorers_pirates.piratePlayerId = null;
         next.phase = "ep_pirate_place";
         next.pendingEPPirateOwner = playerId;
-        note(next, `${player.name} rolled a 6 and chased away the pirate ship. Place your pirate ship on a legal sea hex.`, "build");
+        note(next, `${player.name} rolled ${roll} and chased away the pirate ship. Place your pirate ship on a legal sea hex.`, "build");
       } else note(next, `${player.name} rolled ${roll}; the pirate ship held its position.`, "system");
       break;
     }
     case "place_ep_pirate": {
       requireTurn(next, playerId);
-      if (!isExplorersPirates(next) || epMission(next) !== "pirate_lairs" || next.phase !== "ep_pirate_place" || next.pendingEPPirateOwner !== playerId) throw new Error("Place your pirate ship after winning a chase.");
+      if (!isExplorersPirates(next) || !epHasLairs(next) || next.phase !== "ep_pirate_place" || next.pendingEPPirateOwner !== playerId) throw new Error("Place your pirate ship after winning a chase.");
       const tileId = Number(action.tileId);
       if (!legalExplorerPirateTiles(next).includes(tileId)) throw new Error("Choose an allowed sea hex for your pirate ship.");
       next.board.pirate = tileId;
       next.expansions.explorers_pirates.piratePlayerId = playerId;
+      if (next.board.tiles[tileId].feature === "fish_shoal" && next.board.tiles[tileId].fishHaul) { next.board.tiles[tileId].fishHaul = false; next.expansions.explorers_pirates.fishHaulSupply++; }
       next.pendingEPPirateOwner = null;
       next.phase = "movement";
       const edgeIds = new Set(next.board.tiles[tileId].edges);
@@ -1982,12 +1998,14 @@ export function reduceGame(state, action) {
     }
     case "load_ep_crew": {
       requireTurn(next, playerId);
-      if (!isExplorersPirates(next) || epMission(next) !== "pirate_lairs" || next.phase !== "main" || next.dice === null) throw new Error("Load crew during your action phase after rolling.");
+      if (!isExplorersPirates(next) || !epHasLairs(next) || next.phase !== "main" || next.dice === null) throw new Error("Load crew during your action phase after rolling.");
       if ((player.crewSupply ?? 0) <= 0) throw new Error("All your crew pieces are already in play.");
-      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId));
-      const edge = ship && next.board.edges[ship.edge];
-      const besideHarbor = edge && [edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId));
-      if (!ship || !besideHarbor || ship.cargo?.settler || (ship.cargo?.crews ?? 0) >= 2) throw new Error("Choose a ship beside one of your harbors with room for crew.");
+      const ship = player.ships.find((entry) => {
+        if (entry.edge !== Number(action.edgeId) || entry.cargo?.settler || (entry.cargo?.crews ?? 0) >= 2) return false;
+        const edge = next.board.edges[entry.edge];
+        return edge && [edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId));
+      });
+      if (!ship) throw new Error("Choose a ship beside one of your harbors with room for crew.");
       if (!canPay(player, "crew")) throw new Error("A crew costs 1 wool and 1 ore.");
       ship.cargo ??= { settler: false, crews: 0, fish: 0, spices: 0 };
       pay(next, player, COSTS.crew);
@@ -1998,16 +2016,98 @@ export function reduceGame(state, action) {
     }
     case "unload_ep_crew": {
       requireTurn(next, playerId);
-      if (!isExplorersPirates(next) || epMission(next) !== "pirate_lairs" || next.phase !== "movement") throw new Error("Unload crew during the movement phase.");
-      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId));
+      if (!isExplorersPirates(next) || !epHasLairs(next) || next.phase !== "movement") throw new Error("Unload crew during the movement phase.");
       const tileId = Number(action.tileId);
       const tile = next.board.tiles[tileId];
       const lair = next.expansions.explorers_pirates.pirateLairs?.[tileId];
-      if (!ship || (ship.cargo?.crews ?? 0) < 1 || !lair || lair.captured || lair.crews.length >= 3 || !next.expansions.explorers_pirates.revealedTiles.includes(tileId) || !next.board.edges[ship.edge].tiles.includes(tileId)) throw new Error("Choose an uncaptured, revealed pirate lair beside a ship carrying crew.");
+      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId) && (entry.cargo?.crews ?? 0) > 0 && next.board.edges[entry.edge]?.tiles.includes(tileId));
+      if (!ship || !next.expansions.explorers_pirates.revealedTiles.includes(tileId)) throw new Error("Choose a revealed lair or spice farm beside a ship carrying crew.");
       ship.cargo.crews--;
-      lair.crews.push({ playerId });
-      note(next, `${player.name} sent a crew member to a pirate lair (${lair.crews.length}/3).`, "build");
-      if (lair.crews.length === 3 && !next.expansions.explorers_pirates.pendingLairTiles.includes(tileId)) next.expansions.explorers_pirates.pendingLairTiles.push(tileId);
+      if (tile.feature === "lair" && lair && !lair.captured && lair.crews.length < 3) {
+        lair.crews.push({ playerId });
+        note(next, `${player.name} sent a crew member to a pirate lair (${lair.crews.length}/3).`, "build");
+        if (lair.crews.length === 3 && !next.expansions.explorers_pirates.pendingLairTiles.includes(tileId)) next.expansions.explorers_pirates.pendingLairTiles.push(tileId);
+      } else if (epHasSpices(next) && tile.feature === "spice_farm" && !tile.spiceCrewOwners?.includes(playerId)) {
+        tile.spiceCrewOwners ??= [];
+        tile.spiceCrewOwners.push(playerId);
+        note(next, `${player.name} befriended the village and unlocked its ${tile.missionAbility.replaceAll("_", " ")} ability.`, "build");
+      } else throw new Error("That lair is already captured or full, or you have already sent a crew to this village.");
+      break;
+    }
+    case "roll_ep_fish": {
+      requireTurn(next, playerId);
+      if (!isExplorersPirates(next) || !epHasFish(next) || next.phase !== "movement" || next.expansions.explorers_pirates.fishRollTurn === next.turn) throw new Error("Roll for fish once during your movement phase.");
+      const expansion = next.expansions.explorers_pirates;
+      expansion.fishRollTurn = next.turn;
+      const roll = randomIndex(next, 6) + 1;
+      const shoal = next.board.tiles.find((tile) => tile.feature === "fish_shoal" && expansion.revealedTiles.includes(tile.id) && tile.missionDie === roll && !tile.fishHaul && tile.id !== next.board.pirate);
+      if (shoal && expansion.fishHaulSupply > 0) {
+        shoal.fishHaul = true;
+        expansion.fishHaulSupply--;
+        note(next, `${player.name} rolled ${roll} and found a fish haul at shoal ${shoal.id + 1}.`, "build");
+      } else note(next, `${player.name} rolled ${roll}; no matching fish shoal could take a haul.`, "system");
+      break;
+    }
+    case "load_ep_fish": {
+      requireTurn(next, playerId);
+      if (!isExplorersPirates(next) || !epHasFish(next) || next.phase !== "movement") throw new Error("Load fish during the movement phase.");
+      const tile = next.board.tiles[Number(action.tileId)];
+      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId) && !entry.cargo?.settler && (entry.cargo?.fish ?? 0) < 1 && (entry.cargo?.spices ?? 0) === 0 && next.board.edges[entry.edge]?.tiles.includes(tile?.id));
+      if (!ship || !tile || tile.feature !== "fish_shoal" || !tile.fishHaul) throw new Error("Choose an empty ship beside a fish haul.");
+      tile.fishHaul = false;
+      ship.cargo ??= { settler: false, crews: 0, fish: 0, spices: 0, spiceSources: [] };
+      ship.cargo.fish = 1;
+      note(next, `${player.name} loaded a fish haul onto a ship.`, "build");
+      break;
+    }
+    case "load_ep_spice": {
+      requireTurn(next, playerId);
+      if (!isExplorersPirates(next) || !epHasSpices(next) || next.phase !== "movement") throw new Error("Load spice sacks during the movement phase.");
+      const tile = next.board.tiles[Number(action.tileId)];
+      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId) && !entry.cargo?.settler && (entry.cargo?.spices ?? 0) < 2 && (entry.cargo?.fish ?? 0) === 0 && next.board.edges[entry.edge]?.tiles.includes(tile?.id));
+      if (!ship || !tile) throw new Error("Choose one of your ships beside a spice farm.");
+      ship.cargo ??= { settler: false, crews: 0, fish: 0, spices: 0, spiceSources: [] };
+      ship.cargo.spiceSources ??= [];
+      if (tile.feature !== "spice_farm" || !tile.spiceCrewOwners?.includes(playerId) || (tile.spiceSacks ?? 0) <= 0 || tile.spiceSackOwners?.includes(playerId)) throw new Error("Choose an empty ship beside a spice farm where your crew has befriended the village and your sack remains.");
+      tile.spiceSacks--;
+      tile.spiceSackOwners ??= [];
+      tile.spiceSackOwners.push(playerId);
+      ship.cargo.spices++;
+      ship.cargo.spiceSources.push(tile.id);
+      note(next, `${player.name} loaded a spice sack onto a ship.`, "build");
+      break;
+    }
+    case "deliver_ep_cargo": {
+      requireTurn(next, playerId);
+      if (!isExplorersPirates(next) || !epHasFish(next) || next.phase !== "movement") throw new Error("Deliver cargo during the movement phase.");
+      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId) && (entry.cargo?.fish || entry.cargo?.spices) && next.board.edges[entry.edge]?.tiles.some((tileId) => next.board.tiles[tileId].feature === "council"));
+      if (!ship) throw new Error("Choose a loaded ship beside the Council of Catan.");
+      const fish = ship.cargo.fish ?? 0;
+      const spices = ship.cargo.spices ?? 0;
+      for (let index = 0; index < fish; index++) advanceExplorerMission(next, player, "fish");
+      for (let index = 0; index < spices; index++) advanceExplorerMission(next, player, "spices");
+      next.expansions.explorers_pirates.fishHaulSupply += fish;
+      next.expansions.explorers_pirates.spiceSackSupply += spices;
+      ship.cargo.fish = 0;
+      ship.cargo.spices = 0;
+      ship.cargo.spiceSources = [];
+      note(next, `${player.name} delivered ${fish ? `${fish} fish haul${fish === 1 ? "" : "s"}` : ""}${fish && spices ? " and " : ""}${spices ? `${spices} spice sack${spices === 1 ? "" : "s"}` : ""} to the Council and advanced the mission track.`, "build");
+      recalculatePoints(next);
+      checkVictory(next);
+      break;
+    }
+    case "ep_fast_gold": {
+      requireTurn(next, playerId);
+      if (!isExplorersPirates(next) || !epHasSpices(next) || next.phase !== "main" || next.dice === null) throw new Error("Trade one resource for gold during your action phase.");
+      const limit = epAbilityCount(next, playerId, "fast_gold") >= 2 ? 2 : 1;
+      const used = player.fastGoldUsedTurn === next.turn ? (player.fastGoldUsedCount ?? 0) : 0;
+      if (used >= limit || !RESOURCES.includes(action.resource) || player.resources[action.resource] <= 0 || next.coinBank <= 0) throw new Error("You do not have an available Fast Gold trade or the chosen resource.");
+      player.resources[action.resource]--;
+      next.bank[action.resource]++;
+      gainExplorerGold(next, player, 1);
+      player.fastGoldUsedTurn = next.turn;
+      player.fastGoldUsedCount = used + 1;
+      note(next, `${player.name} sold 1 ${action.resource} for 1 gold using Fast Gold.`, "trade");
       break;
     }
     case "steal_resource": {
@@ -2060,7 +2160,7 @@ export function reduceGame(state, action) {
       const coastal = building && next.board.vertices[building.vertex].edges.some((edgeId) => edgeHasSea(next, edgeId));
       if (!coastal) throw new Error("A harbor settlement upgrades one of your coastal settlements.");
       if (player.pieces.harbors >= 4) throw new Error("You have used all four harbor settlements.");
-      if (!canPay(player, "harbor")) throw new Error("A harbor settlement costs two grain and two ore.");
+      if (!canPay(player, "harbor")) throw new Error("A harbor settlement costs two wool and two ore.");
       pay(next, player, COSTS.harbor); building.kind = "harbor"; player.pieces.harbors++; player.pieces.settlements--;
       note(next, `${player.name} upgraded a coastal settlement to a harbor settlement.`, "build");
       updateAwards(next); checkVictory(next); break;
@@ -2069,10 +2169,12 @@ export function reduceGame(state, action) {
       requireTurn(next, playerId);
       if (!isExplorersPirates(next) || next.phase !== "main" || next.dice === null) throw new Error("Build a settler during your build phase after rolling.");
       if (player.pieces.settlers <= 0) throw new Error("You have no settler pieces in your supply.");
-      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId));
-      const edge = ship && next.board.edges[ship.edge];
-      const besideHarbor = edge && [edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId));
-      if (!ship || !besideHarbor || ship.cargo?.settler) throw new Error("Choose an empty ship beside one of your harbor settlements.");
+      const ship = player.ships.find((entry) => {
+        if (entry.edge !== Number(action.edgeId) || entry.cargo?.settler) return false;
+        const edge = next.board.edges[entry.edge];
+        return edge && [edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId));
+      });
+      if (!ship) throw new Error("Choose an empty ship beside one of your harbor settlements.");
       if (!canPay(player, "settlement")) throw new Error("A settler costs one lumber, brick, wool, and grain.");
       pay(next, player, COSTS.settlement); ship.cargo.settler = true; player.pieces.settlers--;
       note(next, `${player.name} loaded a settler onto a ship.`, "build"); break;
@@ -2101,7 +2203,8 @@ export function reduceGame(state, action) {
         if (next.phase !== "movement") throw new Error("Move ships during the movement phase after building and trading.");
         const move = legalShipMoves(next, playerId).find((entry) => entry.fromEdge === Number(action.fromEdge) && entry.toEdge === Number(action.toEdge));
         if (!move) throw new Error("Choose an adjacent open sea route; this ship may move up to four routes this turn.");
-        const ship = player.ships.find((entry) => entry.edge === move.fromEdge);
+        const ship = player.ships.find((entry) => entry.edge === move.fromEdge && (entry.movementLeft ?? 0) > 0 && (player.movingShipEdge == null || player.movingShipEdge === entry.edge));
+        if (!ship) throw new Error("Choose a ship that still has movement left this turn.");
         const hostilePirate = next.board.pirate != null && next.expansions.explorers_pirates?.piratePlayerId !== playerId;
         const usesPirateRoutes = hostilePirate && [next.board.edges[move.fromEdge], next.board.edges[move.toEdge]].some((route) => route.tiles.includes(next.board.pirate));
         if (usesPirateRoutes && ship.pirateTributePaidTurn !== next.turn) {
@@ -2123,7 +2226,10 @@ export function reduceGame(state, action) {
           revealed.add(tileId);
           const tile = next.board.tiles[tileId];
           const resource = RESOURCE_FOR_TERRAIN[tile.terrain];
-          if (tile.feature === "lair") note(next, `${player.name} discovered a pirate lair.`, "build");
+          if (tile.feature === "lair" || tile.feature === "spice_farm") {
+            const gold = gainExplorerGold(next, player, 2);
+            note(next, `${player.name} discovered a ${tile.feature === "lair" ? "pirate lair" : "spice village"} and gained ${gold} gold.`, "build");
+          }
           else if (resource && next.bank[resource] > 0) { player.resources[resource]++; next.bank[resource]--; note(next, `${player.name} discovered ${tile.terrain} and gained 1 ${resource}.`, "build"); }
           else if (tile.terrain === "sea") { const gold = Math.min(2, next.coinBank ?? 0); player.coins += gold; next.coinBank -= gold; note(next, `${player.name} discovered open water and gained ${gold} gold.`, "build"); }
           else note(next, `${player.name} discovered a new ${tile.terrain} hex.`, "build");
@@ -2415,7 +2521,8 @@ export function reduceGame(state, action) {
         if (next.phase !== "main" || next.dice === null) throw new Error("Resolve the current table step before ending your turn.");
         if (isExplorersPirates(next)) {
           next.phase = "movement";
-          for (const ship of player.ships) { ship.movementLeft = 4; ship.routesVisitedThisTurn = [ship.edge]; }
+          const swiftVoyage = Math.min(2, epAbilityCount(next, playerId, "swift_voyage"));
+          for (const ship of player.ships) { ship.movementLeft = 4 + swiftVoyage; ship.routesVisitedThisTurn = [ship.edge]; }
           note(next, `${player.name} begins the movement phase. Ships may move up to four routes and settler ships may found settlements.`, "system");
         }
         else if (isBarbarianAttack(next)) {
@@ -2440,7 +2547,7 @@ export function reduceGame(state, action) {
     case "finish_movement": {
       requireTurn(next, playerId);
       if (!isExplorersPirates(next) || next.phase !== "movement") throw new Error("Finish the movement phase after your ships are done.");
-      if (epMission(next) === "pirate_lairs") resolveExplorerLairs(next, player);
+      if (epHasLairs(next)) resolveExplorerLairs(next, player);
       endTurn(next);
       break;
     }

@@ -339,38 +339,42 @@ export function createExplorersPiratesMap({ mission = "land_ho", playerCount = 4
   ];
   const homeTerrain = shuffle(["forest", "forest", "forest", "forest", "hills", "hills", "hills", "pasture", "pasture", "pasture", "pasture", "fields", "fields", "fields", "fields", "mountains", "mountains", "mountains", "desert"]);
   const remoteTerrain = shuffle(["forest", "forest", "hills", "pasture", "fields", "mountains", "forest", "hills", "pasture", "fields"]);
-  const remoteFeatures = mission === "land_ho" ? [] : mission === "pirate_lairs" ? ["lair", "lair", "lair", "lair", "lair", "lair"] : mission === "fish_for_catan" ? ["lair", "lair", "lair", "lair", "lair", "lair"] : ["lair", "lair", "lair", "lair", "lair", "lair"];
-  const shoalFeatures = ["fish_shoal", "fish_shoal", "fish_shoal", "fish_shoal", "fish_shoal", "fish_shoal"];
+  const hasLairs = ["pirate_lairs", "fish_for_catan", "spices_for_catan", "explorers_pirates"].includes(mission);
+  const hasFish = ["fish_for_catan", "spices_for_catan", "explorers_pirates"].includes(mission);
+  const hasSpices = ["spices_for_catan", "explorers_pirates"].includes(mission);
+  const remoteFeatures = hasLairs ? ["lair", "lair", "lair", "lair", "lair", "lair"] : [];
   const extraLandCoords = coords.filter((coord) => distance(coord) === 3 && !home.some((tile) => tile.q === coord.q && tile.r === coord.r))
     .sort((a, b) => Math.atan2(a.r + a.q / 2, a.q) - Math.atan2(b.r + b.q / 2, b.q))
-    .filter((coord, index) => index % 4 === 0).slice(0, mission === "spices_for_catan" ? 6 : 0);
+    .filter((coord, index) => index % 4 === 0).slice(0, hasSpices ? 6 : 0);
   extraLandCoords.forEach((coord, index) => land.push({ ...coord, islandId: `spices-${index < 3 ? "east" : "west"}`, homeIsland: false }));
-  if (mission === "spices_for_catan") remoteFeatures.push(...Array(6).fill("spice_farm"));
   const terrainByIsland = new Map();
   home.forEach((coord, index) => terrainByIsland.set(`${coord.q}:${coord.r}`, homeTerrain[index]));
   [...east, ...west].forEach((coord, index) => terrainByIsland.set(`${coord.q}:${coord.r}`, remoteTerrain[index]));
   extraLandCoords.forEach((coord, index) => terrainByIsland.set(`${coord.q}:${coord.r}`, remoteTerrain[(index + 3) % remoteTerrain.length]));
-  const numbers = shuffle([2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12, 3, 4, 5, 6, 8, 9, 10, 11, 12, 4]);
+  const numbers = shuffle([3, 3, 4, 4, 5, 6, 6, 8, 8, 9, 10, 10, 11, 11, 12, 3, 4, 5, 6, 8, 9, 10, 11, 12, 4]);
   let numberIndex = 0;
   const featureTiles = [...east, ...west].slice(0, remoteFeatures.length).map((coord, index) => ({ key: `${coord.q}:${coord.r}`, feature: remoteFeatures[index] }));
   const seaCoords = coords.filter((coord) => !land.some((entry) => entry.q === coord.q && entry.r === coord.r));
-  if (["fish_for_catan", "spices_for_catan"].includes(mission)) {
-    const shoals = seaCoords.filter((coord) => distance(coord) >= 3).sort((a, b) => Math.atan2(a.r + a.q / 2, a.q) - Math.atan2(b.r + b.q / 2, b.q)).filter((_, index) => index % 2 === 0).slice(0, 6);
+  const featureByKey = new Map();
+  const councilCoord = hasFish ? seaCoords.filter((coord) => home.some((landCoord) => Math.max(Math.abs(coord.q - landCoord.q), Math.abs(coord.r - landCoord.r), Math.abs((coord.q + coord.r) - (landCoord.q + landCoord.r))) === 1)).sort((a, b) => Math.hypot(a.q, a.r) - Math.hypot(b.q, b.r))[0] : null;
+  if (councilCoord) featureByKey.set(`${councilCoord.q}:${councilCoord.r}`, { feature: "council" });
+  if (hasFish) {
+    const shoals = seaCoords.filter((coord) => distance(coord) >= 3 && (!councilCoord || coord.q !== councilCoord.q || coord.r !== councilCoord.r)).sort((a, b) => Math.atan2(a.r + a.q / 2, a.q) - Math.atan2(b.r + b.q / 2, b.q)).filter((_, index) => index % 2 === 0).slice(0, 6);
     shoals.forEach((coord, index) => featureTiles.push({ key: `${coord.q}:${coord.r}`, feature: "fish_shoal", missionDie: (index % 6) + 1 }));
   }
-  const featureByKey = new Map(featureTiles.map(({ key, ...feature }) => [key, feature]));
+  for (const { key, ...feature } of featureTiles) featureByKey.set(key, feature);
   const spiceFeatureCoords = extraLandCoords;
   spiceFeatureCoords.forEach((coord, index) => featureByKey.set(`${coord.q}:${coord.r}`, { feature: "spice_farm", missionAbility: ["swift_voyage", "pirate_bonus", "fast_gold"][index % 3], number: 3 + (index % 4) }));
   const tiles = coords.map((coord) => {
     const island = land.find((entry) => entry.q === coord.q && entry.r === coord.r);
     const feature = featureByKey.get(`${coord.q}:${coord.r}`);
-    if (!island) return { ...coord, terrain: "sea", number: null, islandId: feature ? `shoal-${Math.floor(Math.random() * 2)}` : null, homeIsland: false, ...(feature ?? {}) };
+    if (!island) return { ...coord, terrain: "sea", number: null, islandId: feature?.feature === "fish_shoal" ? "shoals" : null, homeIsland: false, ...(feature ?? {}) };
     const terrain = feature?.feature === "lair" ? "gold_fields" : terrainByIsland.get(`${coord.q}:${coord.r}`);
     const number = terrain === "desert" ? null : (feature?.number ?? numbers[numberIndex++ % numbers.length]);
     return { ...coord, terrain, number, islandId: island.islandId, homeIsland: island.homeIsland, ...(feature ?? {}) };
   });
   const map = mapForSharing(createBoard({ customMap: { tiles, ports: [] }, playerCount }));
-  map.name = mission === "land_ho" ? "Uncharted Isles" : mission === "pirate_lairs" ? "Pirate Lairs · generated" : mission === "fish_for_catan" ? "Fish for Catan · generated" : "Spices for Catan · generated";
+  map.name = mission === "land_ho" ? "Uncharted Isles" : mission === "pirate_lairs" ? "Pirate Lairs · generated" : mission === "fish_for_catan" ? "Fish for Catan · generated" : mission === "spices_for_catan" ? "Spices for Catan · generated" : "Explorers & Pirates · generated";
   map.shape = "islands";
   map.size = 4;
   map.ports = [];
