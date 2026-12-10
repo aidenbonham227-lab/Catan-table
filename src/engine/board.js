@@ -134,6 +134,7 @@ export function createBoard({ customMap, playerCount = 4 } = {}) {
       target.feature = custom.feature ?? null;
       target.missionDie = Number.isInteger(custom.missionDie) ? custom.missionDie : null;
       target.missionAbility = custom.missionAbility ?? null;
+      target.councilDockIndexes = Array.isArray(custom.councilDockIndexes) ? custom.councilDockIndexes.filter((index) => Number.isInteger(index) && index >= 0 && index < 6) : null;
       target.number = ["desert", "sea", "oasis", "castle"].includes(target.terrain) ? null : (custom.number === null ? null : Number(custom.number || target.number));
     });
     if (Array.isArray(customMap.ports)) {
@@ -238,7 +239,7 @@ export function hydrateBoard(saved) {
 }
 
 export function mapForSharing(board) {
-  return { version: 2, tiles: board.tiles.map(({ q, r, terrain, number, islandId, homeIsland, feature, missionDie, missionAbility }) => ({ q, r, terrain, number, ...(islandId ? { islandId } : {}), ...(homeIsland ? { homeIsland } : {}), ...(feature ? { feature } : {}), ...(Number.isInteger(missionDie) ? { missionDie } : {}), ...(missionAbility ? { missionAbility } : {}) })), ports: board.ports.map((port) => { const edge = board.edges[port.edge]; const a = board.vertices[edge.a]; const b = board.vertices[edge.b]; return { edge: port.edge, at: { x: (a.x + b.x) / 2 - board.offset, y: (a.y + b.y) / 2 - board.offset }, ratio: port.ratio, resource: port.resource }; }), ...(Number.isInteger(board.robber) ? { robber: board.robber } : {}), ...(Number.isInteger(board.pirate) ? { pirate: board.pirate } : {}) };
+  return { version: 2, tiles: board.tiles.map(({ q, r, terrain, number, islandId, homeIsland, feature, missionDie, missionAbility, councilDockIndexes }) => ({ q, r, terrain, number, ...(islandId ? { islandId } : {}), ...(homeIsland ? { homeIsland } : {}), ...(feature ? { feature } : {}), ...(Number.isInteger(missionDie) ? { missionDie } : {}), ...(missionAbility ? { missionAbility } : {}), ...(councilDockIndexes?.length ? { councilDockIndexes } : {}) })), ports: board.ports.map((port) => { const edge = board.edges[port.edge]; const a = board.vertices[edge.a]; const b = board.vertices[edge.b]; return { edge: port.edge, at: { x: (a.x + b.x) / 2 - board.offset, y: (a.y + b.y) / 2 - board.offset }, ratio: port.ratio, resource: port.resource }; }), ...(Number.isInteger(board.robber) ? { robber: board.robber } : {}), ...(Number.isInteger(board.pirate) ? { pirate: board.pirate } : {}) };
 }
 
 export function checkMapBalance(board) {
@@ -368,7 +369,7 @@ export function createExplorersPiratesMap({ mission = "land_ho", playerCount = 4
   const tiles = coords.map((coord) => {
     const island = land.find((entry) => entry.q === coord.q && entry.r === coord.r);
     const feature = featureByKey.get(`${coord.q}:${coord.r}`);
-    if (!island) return { ...coord, terrain: "sea", number: null, islandId: feature?.feature === "fish_shoal" ? "shoals" : null, homeIsland: false, ...(feature ?? {}) };
+    if (!island) return { ...coord, terrain: "sea", number: null, islandId: feature?.feature === "fish_shoal" ? "shoals" : null, homeIsland: false, ...(feature?.feature === "council" ? { councilDockIndexes: [0, 3] } : {}), ...(feature ?? {}) };
     const terrain = feature?.feature === "lair" ? "gold_fields" : terrainByIsland.get(`${coord.q}:${coord.r}`);
     const number = terrain === "desert" ? null : (feature?.number ?? numbers[numberIndex++ % numbers.length]);
     return { ...coord, terrain, number, islandId: island.islandId, homeIsland: island.homeIsland, ...(feature ?? {}) };

@@ -1,11 +1,11 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261210a";
-import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210a";
-import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261210a";
-import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261210a";
-import { chooseBotAction } from "./engine/bots.js?v=20261210a";
-import { runBotSimulation } from "./engine/simulation.js?v=20261210a";
-import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210a";
-import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210a";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261210b";
+import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210b";
+import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261210b";
+import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261210b";
+import { chooseBotAction } from "./engine/bots.js?v=20261210b";
+import { runBotSimulation } from "./engine/simulation.js?v=20261210b";
+import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210b";
+import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210b";
 
 const app = document.querySelector("#app");
 const statusEl = document.querySelector("#table-status");
@@ -228,6 +228,7 @@ function boardGeometry(board, { preview = false, isEditor = false } = {}) {
     const lairMarker = !hidden && tile.feature === "lair" && lair && !lair.captured ? `<g class="ep-lair-marker" aria-label="Pirate lair, ${lair.crews.length} of 3 crews"><circle cx="${tile.x}" cy="${tile.y}" r="12"/><text x="${tile.x}" y="${tile.y+3}">L ${lair.crews.length}/3</text></g>` : "";
     const lairCrews = (!hidden && lair?.crews?.map((crew, index) => { const participant = gameState.players.find((entry) => entry.id === crew.playerId); return `<circle class="ep-crew-marker" cx="${tile.x+(index-1)*10}" cy="${tile.y+21}" r="5" fill="${participant?.color ?? "#fff"}" aria-label="${escapeHtml(participant?.name ?? "Player")} crew"/>`; }).join("")) ?? "";
     const epFeatureMarker = !hidden && tile.feature === "fish_shoal" ? `<g class="ep-feature-marker fish-shoal-marker" aria-label="Fish shoal${tile.fishHaul ? ", fish haul available" : ""}"><circle cx="${tile.x}" cy="${tile.y}" r="11"/><text x="${tile.x}" y="${tile.y+3}">${tile.fishHaul ? "FISH" : "≈"}</text>${tile.fishHaul ? `<circle class="ep-cargo-dot" cx="${tile.x+9}" cy="${tile.y-8}" r="3.5"/>` : ""}</g>` : !hidden && tile.feature === "spice_farm" ? `<g class="ep-feature-marker spice-farm-marker" aria-label="Spice village on ${tile.number}, ${tile.spiceSacks ?? 0} sacks remain"><text x="${tile.x}" y="${tile.y+22}">SPICE · ${tile.number}</text><text class="ep-feature-count" x="${tile.x}" y="${tile.y+28}">${tile.spiceSacks ?? 0} sacks</text></g>` : !hidden && tile.feature === "council" ? `<g class="ep-feature-marker council-marker" aria-label="Council of Catan"><circle cx="${tile.x}" cy="${tile.y}" r="12"/><text x="${tile.x}" y="${tile.y+3}">COUNCIL</text></g>` : "";
+    const dockMarkers = !hidden && tile.feature === "council" ? (tile.councilDockIndexes ?? [0, 3]).map((index) => { const vertex = board.vertices[tile.vertices[index]]; return vertex ? `<g class="council-dock-marker" aria-label="Council dock"><circle cx="${vertex.x}" cy="${vertex.y}" r="4.2"/><text x="${vertex.x}" y="${vertex.y+1.6}">⚓</text></g>` : ""; }).join("") : "";
     const terrain = hidden ? "?" : (isEditor ? (TERRAIN_LABELS[tile.terrain]?.slice(0, 2).toUpperCase() ?? "??") : "");
     const tileFillColor = hidden ? "#7d929b" : (tileFill[tile.terrain] ?? "#9a826d");
     const onClick = preview ? "" : `data-tile="${tile.id}"`;
@@ -238,7 +239,7 @@ function boardGeometry(board, { preview = false, isEditor = false } = {}) {
       ${!hidden && tile.id === board.robber ? `<g class="robber" transform="translate(${tile.x},${tile.y - 17})"><circle r="7"/><path d="M-6 11q6-7 12 0v4h-12z"/></g>` : ""}
       ${!hidden && tile.id === board.pirate ? `<g class="pirate-marker" transform="translate(${tile.x},${tile.y})" aria-label="Pirate"><path d="M-10 2h20l-4 6H-6z"/><path d="M-1-9v10h7z"/><path d="M-5-6v7h3v-7z"/></g>` : ""}
       ${!hidden && tile.barbarianCount ? `<g class="barbarian-stack" aria-label="${tile.barbarianCount} barbarian${tile.barbarianCount === 1 ? "" : "s"}" transform="translate(${tile.x},${tile.y+22})">${Array.from({length:tile.barbarianCount},(_,i)=>`<circle cx="${(i-(tile.barbarianCount-1)/2)*9}" cy="0" r="4"/><text x="${(i-(tile.barbarianCount-1)/2)*9}" y="1.6">B</text>`).join("")}</g>` : ""}
-      ${lairMarker}${lairCrews}${epFeatureMarker}
+      ${lairMarker}${lairCrews}${epFeatureMarker}${dockMarkers}
       ${(robberTargets.has(tile.id) || epPirateTargets.has(tile.id)) && !hidden ? `<circle class="tile-target" cx="${tile.x}" cy="${tile.y}" r="27"/>` : ""}
       ${hidden ? "" : ""}</g>`;
   }).join("");
@@ -262,7 +263,7 @@ function boardGeometry(board, { preview = false, isEditor = false } = {}) {
     const byHarbor = [edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId));
     const canLoadCrew = buildMode === "load_crew" && gameState.phase === "main" && byHarbor && !ship.cargo?.settler && (ship.cargo?.crews ?? 0) < 2;
     const canUnloadCrew = buildMode === "unload_crew" && gameState.phase === "movement" && (ship.cargo?.crews ?? 0) > 0;
-    const selectable = player.id === localPlayerId && ((buildMode === "move_ship" && legalShipMoves(gameState, localPlayerId).some((move) => move.fromEdge === ship.edge)) || (buildMode === "load_settler" && byHarbor && !ship.cargo?.settler) || canLoadCrew || canUnloadCrew || (["load_fish", "load_spice", "deliver_cargo"].includes(buildMode) && gameState.phase === "movement") || (buildMode === "chase_ep_pirate" && legalExplorerPirateBattleShips(gameState, localPlayerId).some((entry) => entry.edge === ship.edge)) || (buildMode === "ship" && explorersPirates && player.pieces.ships >= 3));
+    const selectable = player.id === localPlayerId && ((buildMode === "move_ship" && legalShipMoves(gameState, localPlayerId).some((move) => move.fromEdge === ship.edge)) || (buildMode === "load_settler" && byHarbor && !ship.cargo?.settler) || canLoadCrew || canUnloadCrew || (["load_fish", "load_spice"].includes(buildMode) && gameState.phase === "movement") || (buildMode === "deliver_cargo" && legalExplorerCouncilDockEdges(gameState).includes(ship.edge) && (ship.cargo?.fish || ship.cargo?.spices) && gameState.phase === "movement") || (buildMode === "chase_ep_pirate" && legalExplorerPirateBattleShips(gameState, localPlayerId).some((entry) => entry.edge === ship.edge)) || (buildMode === "ship" && explorersPirates && player.pieces.ships >= 3));
     const target = selectedEdgeIds.has(ship.edge);
     return `<g class="ship-piece ${selectable ? "ship-movable" : ""} ${target ? "ship-target" : ""}" transform="translate(${(a.x + b.x) / 2},${(a.y + b.y) / 2}) rotate(${Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI})" ${selectable ? `data-ship-edge="${ship.edge}"` : ""} aria-label="${player.name}'s ship${ship.cargo?.settler ? " carrying a settler" : ""}${ship.cargo?.crews ? ` carrying ${ship.cargo.crews} crew` : ""}${ship.cargo?.fish ? " carrying fish" : ""}${ship.cargo?.spices ? ` carrying ${ship.cargo.spices} spice sacks` : ""}"><path d="M-9 1h18l-4 5h-10z" fill="${player.color}"/><path d="M-1-7v8h6z" fill="#fff8e9"/><path d="M-4-4v5h2v-5z" fill="#fff8e9"/>${ship.cargo?.settler ? `<circle cx="6" cy="-5" r="3" fill="#fff8e9" stroke="${player.color}" stroke-width="1.4"/><text x="6" y="-4" fill="${player.color}" font-size="3.5" text-anchor="middle">S</text>` : ""}${ship.cargo?.crews ? `<text class="ship-crew-count" x="7" y="-4">${ship.cargo.crews}C</text>` : ""}${ship.cargo?.fish ? `<text class="ship-crew-count" x="7" y="5">F</text>` : ""}${ship.cargo?.spices ? `<text class="ship-crew-count" x="-7" y="-5">${ship.cargo.spices}S</text>` : ""}</g>`;
   })).join("") : "";
@@ -593,7 +594,9 @@ function renderGame() {
   const canLoadFish = fishMission && player && player.ships.some((ship) => (ship.cargo?.fish ?? 0) === 0 && (ship.cargo?.spices ?? 0) === 0 && gameState.board.edges[ship.edge].tiles.some((tileId) => gameState.board.tiles[tileId].feature === "fish_shoal" && gameState.board.tiles[tileId].fishHaul));
   const canLoadSpice = spiceMission && player && player.ships.some((ship) => (ship.cargo?.spices ?? 0) < 2 && (ship.cargo?.fish ?? 0) === 0 && gameState.board.edges[ship.edge].tiles.some((tileId) => { const tile = gameState.board.tiles[tileId]; return tile.feature === "spice_farm" && tile.spiceCrewOwners?.includes(localPlayerId) && !tile.spiceSackOwners?.includes(localPlayerId) && (tile.spiceSacks ?? 0) > 0; }));
   const canRollFish = fishMission && movementPhase && player && gameState.expansions.explorers_pirates.fishRollTurn !== gameState.turn;
-  const canDeliverCargo = fishMission && movementPhase && player && player.ships.some((ship) => (ship.cargo?.fish || ship.cargo?.spices) && gameState.board.edges[ship.edge].tiles.some((tileId) => gameState.board.tiles[tileId].feature === "council"));
+  const dockEdges = new Set(legalExplorerCouncilDockEdges(gameState));
+  const canDeliverCargo = fishMission && movementPhase && player && player.ships.some((ship) => (ship.cargo?.fish || ship.cargo?.spices) && dockEdges.has(ship.edge));
+  const swiftVoyage = spiceMission ? Math.min(2, gameState.board.tiles.filter((tile) => tile.feature === "spice_farm" && tile.missionAbility === "swift_voyage" && tile.spiceCrewOwners?.includes(localPlayerId)).length) : 0;
   const fastGoldFarmCount = spiceMission && player ? gameState.board.tiles.filter((tile) => tile.feature === "spice_farm" && tile.missionAbility === "fast_gold" && tile.spiceCrewOwners?.includes(localPlayerId)).length : 0;
   const fastGoldUsed = player?.fastGoldUsedTurn === gameState.turn ? (player.fastGoldUsedCount ?? 0) : 0;
   const canFastGold = spiceMission && active && gameState.phase === "main" && hasRolled && fastGoldUsed < (fastGoldFarmCount >= 2 ? 2 : fastGoldFarmCount ? 1 : 0) && gameState.coinBank > 0;
@@ -660,9 +663,14 @@ function renderGame() {
     if (fishMission) {
       shipActions.push(actionButton("roll-ep-fish", "⚄", "Roll for fish", "Once per turn during movement", active && canRollFish));
       shipActions.push(actionButton("mode-load-fish", "🐟", "Load fish", "Choose ship, then a shoal with a haul", active && movementPhase && canLoadFish, buildMode === "load_fish" ? "chosen" : ""));
-      shipActions.push(actionButton("mode-deliver-cargo", "↗", "Deliver cargo", "Choose a loaded ship beside the Council", active && movementPhase && canDeliverCargo, buildMode === "deliver_cargo" ? "chosen" : ""));
+      shipActions.push(actionButton("mode-deliver-cargo", "↗", "Deliver cargo", "Choose a loaded ship touching a marked dock", active && movementPhase && canDeliverCargo, buildMode === "deliver_cargo" ? "chosen" : ""));
     }
     if (spiceMission) shipActions.push(actionButton("mode-load-spice", "✿", "Load spice", "Choose ship, then a village with your crew", active && movementPhase && canLoadSpice, buildMode === "load_spice" ? "chosen" : ""));
+    if (spiceMission && swiftVoyage && player?.resources.sheep > 0 && movementPhase) {
+      for (const ship of player.ships.filter((entry) => entry.swiftVoyageBoostTurn !== gameState.turn && (entry.movementLeft ?? 0) <= 2 && (entry.movementLeft ?? 0) + Math.max(0, (entry.routesVisitedThisTurn?.length ?? 1) - 1) + 2 <= 8)) {
+        shipActions.push(`<button class="action-tile ep-swift-boost" data-action="boost-ep-ship" data-edge="${ship.edge}"><span class="action-icon">↗</span><span><b>Swift Voyage +2</b><small>Ship ${ship.edge + 1} · 1 wool</small></span></button>`);
+      }
+    }
     shipActions.push(actionButton("mode-move-ship", "↗", "Move ship", explorersPirates ? "Up to 4 sea routes in movement phase" : "Move one open ship", active && (explorersPirates ? movementPhase : hasRolled) && movableShips.length > 0, buildMode === "move_ship" ? "chosen" : ""));
     if (explorersPirates) shipActions.push(actionButton("mode-found-settlement", "⌂", "Found settlement", "From a settler ship · movement phase", active && movementPhase && canFoundSettlement, buildMode === "found_settlement" ? "chosen" : ""));
   }
@@ -1304,6 +1312,7 @@ app.addEventListener("click", async (event) => {
     case "mode-load-spice": buildMode = buildMode === "load_spice" ? null : "load_spice"; selectedShipEdge = null; render(); break;
     case "mode-deliver-cargo": buildMode = buildMode === "deliver_cargo" ? null : "deliver_cargo"; selectedShipEdge = null; render(); break;
     case "roll-ep-fish": try { perform("roll_ep_fish"); } catch (error) { toast(error.message, "error"); } break;
+    case "boost-ep-ship": try { perform("boost_ep_ship", { edgeId: Number(button.dataset.edge) }); render(); } catch (error) { toast(error.message, "error"); } break;
     case "ep-fast-gold": try { perform("ep_fast_gold", { resource: button.dataset.resource }); render(); } catch (error) { toast(error.message, "error"); } break;
     case "mode-chase-ep-pirate": buildMode = buildMode === "chase_ep_pirate" ? null : "chase_ep_pirate"; render(); break;
     case "mode-harbor": buildMode = buildMode === "harbor" ? null : "harbor"; render(); break;

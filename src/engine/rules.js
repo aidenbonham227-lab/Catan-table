@@ -1,4 +1,4 @@
-import { initializeMerchantTrains } from "./scenarios/merchant-trains.js?v=20261210a";
+import { initializeMerchantTrains } from "./scenarios/merchant-trains.js?v=20261210b";
 
 const registry = new Map();
 

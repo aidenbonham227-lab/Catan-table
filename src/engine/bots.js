@@ -1,5 +1,5 @@
-import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261210a";
-import { legalWagonPlacements, wagonBonusPointsAtVertex } from "./scenarios/merchant-trains.js?v=20261210a";
+import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261210b";
+import { legalWagonPlacements, wagonBonusPointsAtVertex } from "./scenarios/merchant-trains.js?v=20261210b";
 
 function cardTotal(player) { return [...RESOURCES, ...COMMODITIES].reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
 function cardCount(player, type) { return RESOURCES.includes(type) ? player.resources[type] : type === "coins" ? player.coins ?? 0 : player.commodities?.[type] ?? 0; }
@@ -415,11 +415,17 @@ export function chooseBotAction(state, playerId) {
     const pirateLairs = ["pirate_lairs", "fish_for_catan", "spices_for_catan", "explorers_pirates"].includes(mission);
     const fishMission = ["fish_for_catan", "spices_for_catan", "explorers_pirates"].includes(mission);
     const spiceMission = ["spices_for_catan", "explorers_pirates"].includes(mission);
+    const swiftVoyageCount = spiceMission ? state.board.tiles.filter((tile) => tile.feature === "spice_farm" && tile.missionAbility === "swift_voyage" && tile.spiceCrewOwners?.includes(playerId)).length : 0;
     if (fishMission && expansion.fishRollTurn !== state.turn) return { type: "roll_ep_fish", playerId };
+    if (swiftVoyageCount > 0 && (player.resources.sheep ?? 0) > 0) {
+      const dockEdges = new Set(legalExplorerCouncilDockEdges(state));
+      const loadedShip = player.ships.find((ship) => (ship.cargo?.fish || ship.cargo?.spices) && (ship.movementLeft ?? 0) <= 2 && ship.swiftVoyageBoostTurn !== state.turn && (ship.movementLeft ?? 0) + Math.max(0, (ship.routesVisitedThisTurn?.length ?? 1) - 1) + 2 <= 8 && !dockEdges.has(ship.edge));
+      if (loadedShip) return { type: "boost_ep_ship", playerId, edgeId: loadedShip.edge };
+    }
     if (fishMission) {
       for (const ship of player.ships) {
         const edge = state.board.edges[ship.edge];
-        const atCouncil = edge?.tiles.some((tileId) => state.board.tiles[tileId].feature === "council");
+        const atCouncil = legalExplorerCouncilDockEdges(state).includes(ship.edge);
         if (atCouncil && (ship.cargo?.fish || ship.cargo?.spices)) return { type: "deliver_ep_cargo", playerId, edgeId: ship.edge };
       }
       for (const ship of player.ships) {
@@ -455,7 +461,7 @@ export function chooseBotAction(state, playerId) {
     });
     const carrying = new Set(player.ships.filter((ship) => ship.cargo?.settler).map((ship) => ship.edge));
     const unseen = state.board.tiles.filter((tile) => tile.islandId && !tile.homeIsland && !(state.expansions.explorers_pirates?.revealedTiles ?? []).includes(tile.id));
-    const councilTiles = state.board.tiles.filter((tile) => tile.feature === "council");
+    const councilDockPoints = legalExplorerCouncilDockEdges(state).map((edgeId) => { const edge = state.board.edges[edgeId]; return { x: (state.board.vertices[edge.a].x + state.board.vertices[edge.b].x) / 2, y: (state.board.vertices[edge.a].y + state.board.vertices[edge.b].y) / 2 }; });
     const candidates = moves.map((move) => {
       const edge = state.board.edges[move.toEdge];
       const reveals = (edge.tiles ?? []).some((tileId) => unseen.some((tile) => tile.id === tileId));
@@ -469,13 +475,13 @@ export function chooseBotAction(state, playerId) {
       const missionTargets = spiceFarms.length ? spiceFarms : lairs;
       const targetDistance = carryingCrew && missionTargets.length ? Math.min(...missionTargets.map((tile) => Math.hypot(middleX - tile.x, middleY - tile.y))) : 0;
       const carryingCargo = (ship?.cargo?.fish ?? 0) > 0 || (ship?.cargo?.spices ?? 0) > 0;
-      const councilDistance = carryingCargo && councilTiles.length ? Math.min(...councilTiles.map((tile) => Math.hypot(middleX - tile.x, middleY - tile.y))) : 0;
+      const councilDistance = carryingCargo && councilDockPoints.length ? Math.min(...councilDockPoints.map((dock) => Math.hypot(middleX - dock.x, middleY - dock.y))) : 0;
       const originEdge = state.board.edges[move.fromEdge];
       const originX = (state.board.vertices[originEdge.a].x + state.board.vertices[originEdge.b].x) / 2;
       const originY = (state.board.vertices[originEdge.a].y + state.board.vertices[originEdge.b].y) / 2;
       const currentDistance = unseen.length ? Math.min(...unseen.map((tile) => Math.hypot(originX - tile.x, originY - tile.y))) : 0;
       const currentTargetDistance = carryingCrew && missionTargets.length ? Math.min(...missionTargets.map((tile) => Math.hypot(originX - tile.x, originY - tile.y))) : 0;
-      const currentCouncilDistance = carryingCargo && councilTiles.length ? Math.min(...councilTiles.map((tile) => Math.hypot(originX - tile.x, originY - tile.y))) : 0;
+      const currentCouncilDistance = carryingCargo && councilDockPoints.length ? Math.min(...councilDockPoints.map((dock) => Math.hypot(originX - dock.x, originY - dock.y))) : 0;
       const carryingSettler = carrying.has(move.fromEdge);
       const exploring = unseen.length > 0 && distance < currentDistance;
       const useful = reveals || exploring || (carryingCrew && targetDistance < currentTargetDistance) || (carryingCargo && councilDistance < currentCouncilDistance);

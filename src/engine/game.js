@@ -1,6 +1,6 @@
-import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261210a";
-import { createRuleSet } from "./rules.js?v=20261210a";
-import { initializeMerchantTrains, isMerchantTrains, legalWagonPlacements, wagonBonusPointsAtVertex, wagonOnRoadCount } from "./scenarios/merchant-trains.js?v=20261210a";
+import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261210b";
+import { createRuleSet } from "./rules.js?v=20261210b";
+import { initializeMerchantTrains, isMerchantTrains, legalWagonPlacements, wagonBonusPointsAtVertex, wagonOnRoadCount } from "./scenarios/merchant-trains.js?v=20261210b";
 
 export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"];
 export const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
@@ -851,6 +851,19 @@ export function legalShipMoves(state, playerId) {
     if (!openEnd) return [];
     return legalShips(state, playerId, ship.edge).map((toEdge) => ({ fromEdge: ship.edge, toEdge }));
   });
+}
+
+export function legalExplorerCouncilDockEdges(state) {
+  const dockEdges = [];
+  for (const tile of state.board.tiles.filter((entry) => entry.feature === "council")) {
+    const indexes = tile.councilDockIndexes?.length ? tile.councilDockIndexes : [0, 3];
+    const vertices = new Set(indexes.map((index) => tile.vertices[index]).filter(Number.isInteger));
+    for (const edgeId of tile.edges) {
+      const edge = state.board.edges[edgeId];
+      if (edge && edge.tiles.includes(tile.id) && [edge.a, edge.b].some((vertexId) => vertices.has(vertexId))) dockEdges.push(edgeId);
+    }
+  }
+  return [...new Set(dockEdges)];
 }
 
 export function legalExplorerSettleVertices(state, playerId) {
@@ -2080,8 +2093,9 @@ export function reduceGame(state, action) {
     case "deliver_ep_cargo": {
       requireTurn(next, playerId);
       if (!isExplorersPirates(next) || !epHasFish(next) || next.phase !== "movement") throw new Error("Deliver cargo during the movement phase.");
-      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId) && (entry.cargo?.fish || entry.cargo?.spices) && next.board.edges[entry.edge]?.tiles.some((tileId) => next.board.tiles[tileId].feature === "council"));
-      if (!ship) throw new Error("Choose a loaded ship beside the Council of Catan.");
+      const dockEdges = new Set(legalExplorerCouncilDockEdges(next));
+      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId) && (entry.cargo?.fish || entry.cargo?.spices) && dockEdges.has(entry.edge));
+      if (!ship) throw new Error("Choose a loaded ship whose end touches a Council dock.");
       const fish = ship.cargo.fish ?? 0;
       const spices = ship.cargo.spices ?? 0;
       for (let index = 0; index < fish; index++) advanceExplorerMission(next, player, "fish");
@@ -2094,6 +2108,18 @@ export function reduceGame(state, action) {
       note(next, `${player.name} delivered ${fish ? `${fish} fish haul${fish === 1 ? "" : "s"}` : ""}${fish && spices ? " and " : ""}${spices ? `${spices} spice sack${spices === 1 ? "" : "s"}` : ""} to the Council and advanced the mission track.`, "build");
       recalculatePoints(next);
       checkVictory(next);
+      break;
+    }
+    case "boost_ep_ship": {
+      requireTurn(next, playerId);
+      if (!isExplorersPirates(next) || next.phase !== "movement" || epAbilityCount(next, playerId, "swift_voyage") < 1) throw new Error("Swift Voyage requires a friendly village and the movement phase.");
+      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId));
+      const used = Math.max(0, (ship?.routesVisitedThisTurn?.length ?? 1) - 1);
+      if (!ship || (player.resources.sheep ?? 0) < 1 || ship.swiftVoyageBoostTurn === next.turn || (ship.movementLeft ?? 0) + used + 2 > 8) throw new Error("Choose a ship with room for a Swift Voyage boost and pay 1 wool.");
+      pay(next, player, { sheep: 1 });
+      ship.movementLeft = (ship.movementLeft ?? 0) + 2;
+      ship.swiftVoyageBoostTurn = next.turn;
+      note(next, `${player.name} spent 1 wool to give a ship 2 extra movement points.`, "build");
       break;
     }
     case "ep_fast_gold": {
@@ -2522,8 +2548,8 @@ export function reduceGame(state, action) {
         if (isExplorersPirates(next)) {
           next.phase = "movement";
           const swiftVoyage = Math.min(2, epAbilityCount(next, playerId, "swift_voyage"));
-          for (const ship of player.ships) { ship.movementLeft = 4 + swiftVoyage; ship.routesVisitedThisTurn = [ship.edge]; }
-          note(next, `${player.name} begins the movement phase. Ships may move up to four routes and settler ships may found settlements.`, "system");
+          for (const ship of player.ships) { ship.movementLeft = 4 + swiftVoyage; ship.routesVisitedThisTurn = [ship.edge]; ship.swiftVoyageBoostTurn = null; }
+          note(next, `${player.name} begins the movement phase. Ships may move four routes, plus Swift Voyage bonuses, and settler ships may found settlements.`, "system");
         }
         else if (isBarbarianAttack(next)) {
           next.phase = "barbarian_movement";
