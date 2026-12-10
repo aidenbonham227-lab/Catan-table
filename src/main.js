@@ -1,11 +1,11 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261210e";
-import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210e";
-import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261210e";
-import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261210e";
-import { chooseBotAction } from "./engine/bots.js?v=20261210e";
-import { runBotSimulation } from "./engine/simulation.js?v=20261210e";
-import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210e";
-import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210e";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261210f";
+import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210f";
+import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261210f";
+import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261210f";
+import { chooseBotAction } from "./engine/bots.js?v=20261210f";
+import { runBotSimulation } from "./engine/simulation.js?v=20261210f";
+import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210f";
+import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210f";
 
 const app = document.querySelector("#app");
 const statusEl = document.querySelector("#table-status");
