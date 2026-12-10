@@ -1,11 +1,11 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261210b";
-import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210b";
-import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261210b";
-import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261210b";
-import { chooseBotAction } from "./engine/bots.js?v=20261210b";
-import { runBotSimulation } from "./engine/simulation.js?v=20261210b";
-import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210b";
-import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210b";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261210c";
+import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210c";
+import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261210c";
+import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261210c";
+import { chooseBotAction } from "./engine/bots.js?v=20261210c";
+import { runBotSimulation } from "./engine/simulation.js?v=20261210c";
+import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210c";
+import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210c";
 
 const app = document.querySelector("#app");
 const statusEl = document.querySelector("#table-status");
@@ -276,7 +276,11 @@ function boardGeometry(board, { preview = false, isEditor = false } = {}) {
   const buildings = gameState && !preview && !isEditor ? gameState.players.flatMap((player) => player.structures.map((building) => {
     const vertex = board.vertices[building.vertex]; const x = vertex.x; const y = vertex.y;
     if (building.kind === "city") return `<g class="piece city-piece" transform="translate(${x},${y})"><path d="M-7 3v-8h4v3h4v-3h4v8l3 4h-18z" fill="${player.color}"/><path d="M-8 8h16" stroke="#fff9ed" stroke-width="1.6"/></g>`;
-    return `<g class="piece settlement-piece" transform="translate(${x},${y})"><path d="M-8 0 0-7 8 0v8h-16z" fill="${player.color}"/><path d="M-4 4h3v4h-3z" fill="#fff9ed"/></g>`;
+    const isHarbor = building.kind === "harbor";
+    const cargo = building.cargo ?? { fish: 0, spices: 0 };
+    const cargoLabel = cargo.fish ? "F" : cargo.spices ? `${cargo.spices}S` : "";
+    const harborBadge = isHarbor ? `<circle cx="7" cy="-6" r="4.4" fill="#fff8e9" stroke="${player.color}" stroke-width="1.5"/><text x="7" y="-4.5" fill="${player.color}" font-size="4.5" font-weight="700" text-anchor="middle">${cargoLabel || "H"}</text>` : "";
+    return `<g class="piece settlement-piece ${isHarbor ? "harbor-settlement-piece" : ""}" transform="translate(${x},${y})" aria-label="${player.name}'s ${isHarbor ? `harbor settlement${cargoLabel ? ` storing ${cargoLabel}` : ""}` : "settlement"}"><path d="M-8 0 0-7 8 0v8h-16z" fill="${player.color}"/><path d="M-4 4h3v4h-3z" fill="#fff9ed"/>${harborBadge}</g>`;
   })).join("") : "";
   const markers = board.vertices.map((vertex) => {
     if (gameState?.players?.some((player) => player.structures.some((building) => building.vertex === vertex.id))) return "";
@@ -669,6 +673,24 @@ function renderGame() {
     if (spiceMission && swiftVoyage && player?.resources.sheep > 0 && movementPhase) {
       for (const ship of player.ships.filter((entry) => entry.swiftVoyageBoostTurn !== gameState.turn && (entry.movementLeft ?? 0) <= 2 && (entry.movementLeft ?? 0) + Math.max(0, (entry.routesVisitedThisTurn?.length ?? 1) - 1) + 2 <= 8)) {
         shipActions.push(`<button class="action-tile ep-swift-boost" data-action="boost-ep-ship" data-edge="${ship.edge}"><span class="action-icon">↗</span><span><b>Swift Voyage +2</b><small>Ship ${ship.edge + 1} · 1 wool</small></span></button>`);
+      }
+    }
+    if (explorersPirates && movementPhase && active && player) {
+      for (const ship of player.ships.filter((entry) => !entry.cargo?.settler)) {
+        const edge = gameState.board.edges[ship.edge];
+        for (const vertexId of [edge.a, edge.b]) {
+          const harbor = player.structures.find((building) => building.kind === "harbor" && building.vertex === vertexId);
+          if (!harbor) continue;
+          const stored = harbor.cargo ?? { fish: 0, spices: 0 };
+          const shipCargo = ship.cargo ?? {};
+          const shipHasCargo = (shipCargo.fish ?? 0) > 0 || (shipCargo.spices ?? 0) > 0;
+          const harborHasCargo = (stored.fish ?? 0) > 0 || (stored.spices ?? 0) > 0;
+          if (shipHasCargo && harborHasCargo) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="${shipCargo.fish ? "fish" : "spices"}" data-direction="swap"><span class="action-icon">⇄</span><span><b>Swap cargo</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+          if (shipCargo.fish > 0 && !(stored.spices > 0) && (stored.fish ?? 0) < 1) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="fish" data-direction="store"><span class="action-icon">🐟</span><span><b>Store fish</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+          if (shipCargo.spices > 0 && !(stored.fish > 0) && (stored.spices ?? 0) < 2) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="spices" data-direction="store"><span class="action-icon">✿</span><span><b>Store spice</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+          if (stored.fish > 0 && !(shipCargo.spices > 0) && (shipCargo.fish ?? 0) < 1) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="fish" data-direction="load"><span class="action-icon">🐟</span><span><b>Load stored fish</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+          if (stored.spices > 0 && !(shipCargo.fish > 0) && (shipCargo.spices ?? 0) < 2) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="spices" data-direction="load"><span class="action-icon">✿</span><span><b>Load stored spice</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+        }
       }
     }
     shipActions.push(actionButton("mode-move-ship", "↗", "Move ship", explorersPirates ? "Up to 4 sea routes in movement phase" : "Move one open ship", active && (explorersPirates ? movementPhase : hasRolled) && movableShips.length > 0, buildMode === "move_ship" ? "chosen" : ""));
@@ -1313,6 +1335,7 @@ app.addEventListener("click", async (event) => {
     case "mode-deliver-cargo": buildMode = buildMode === "deliver_cargo" ? null : "deliver_cargo"; selectedShipEdge = null; render(); break;
     case "roll-ep-fish": try { perform("roll_ep_fish"); } catch (error) { toast(error.message, "error"); } break;
     case "boost-ep-ship": try { perform("boost_ep_ship", { edgeId: Number(button.dataset.edge) }); render(); } catch (error) { toast(error.message, "error"); } break;
+    case "ep-cargo-transfer": try { perform("transfer_ep_cargo", { edgeId: Number(button.dataset.edge), vertexId: Number(button.dataset.vertex), kind: button.dataset.kind, direction: button.dataset.direction }); render(); } catch (error) { toast(error.message, "error"); } break;
     case "ep-fast-gold": try { perform("ep_fast_gold", { resource: button.dataset.resource }); render(); } catch (error) { toast(error.message, "error"); } break;
     case "mode-chase-ep-pirate": buildMode = buildMode === "chase_ep_pirate" ? null : "chase_ep_pirate"; render(); break;
     case "mode-harbor": buildMode = buildMode === "harbor" ? null : "harbor"; render(); break;

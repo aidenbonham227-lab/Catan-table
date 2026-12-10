@@ -1,5 +1,5 @@
-import { createGame, reduceGame } from "./game.js?v=20261210b";
-import { chooseBotAction } from "./bots.js?v=20261210b";
+import { createGame, reduceGame } from "./game.js?v=20261210c";
+import { chooseBotAction } from "./bots.js?v=20261210c";
 
 export async function runBotSimulation({ games = 3, players = 4, difficulty = "normal", target = null, extensions = ["core"], customMap = null, tbScenario = "fishermen", epMission = "land_ho", onProgress = () => {} } = {}) {
   const results = { games: [], wins: Array.from({ length: players }, (_, id) => ({ id, name: `Bot ${id + 1}`, wins: 0, points: 0 })), capped: 0, stalled: 0 };
