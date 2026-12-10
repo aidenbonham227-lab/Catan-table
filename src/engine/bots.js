@@ -1,5 +1,5 @@
-import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261209i";
-import { legalWagonPlacements, wagonBonusPointsAtVertex } from "./scenarios/merchant-trains.js?v=20261209i";
+import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261209j";
+import { legalWagonPlacements, wagonBonusPointsAtVertex } from "./scenarios/merchant-trains.js?v=20261209j";
 
 function cardTotal(player) { return [...RESOURCES, ...COMMODITIES].reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
 function cardCount(player, type) { return RESOURCES.includes(type) ? player.resources[type] : type === "coins" ? player.coins ?? 0 : player.commodities?.[type] ?? 0; }
@@ -330,6 +330,15 @@ export function chooseBotAction(state, playerId) {
       return { type: "submit_wagon_vote", playerId, edgeId: chosen.edgeId, wool: Math.min(canBid, player.resources.sheep), wheat: 0 };
     }
   }
+  if (state.extensions.includes("explorers_pirates") && ["ep_pirate_move", "ep_pirate_place"].includes(state.phase) && state.currentPlayer === playerId) {
+    const tiles = legalExplorerPirateTiles(state);
+    const target = tiles.map((tileId) => {
+      const edgeIds = new Set(state.board.tiles[tileId].edges);
+      const rivalShips = state.players.filter((entry) => entry.id !== playerId && entry.ships.some((ship) => edgeIds.has(ship.edge)));
+      return { tileId, value: rivalShips.reduce((sum, rival) => sum + Object.values(rival.resources).reduce((a, b) => a + b, 0) + Number(rival.coins > 0), 0) };
+    }).sort((a, b) => b.value - a.value)[0];
+    return target ? { type: state.phase === "ep_pirate_place" ? "place_ep_pirate" : "move_ep_pirate", playerId, tileId: target.tileId } : null;
+  }
   if (barbarianScenario && state.phase === "barbarian_card" && state.pendingBarbarianCard?.playerId === playerId) {
     const coastal = state.board.coastalOrder.map((tileId) => state.board.tiles[tileId]);
     const card = state.pendingBarbarianCard.type;
@@ -395,8 +404,20 @@ export function chooseBotAction(state, playerId) {
   }
 
   if (state.extensions.includes("explorers_pirates") && state.phase === "movement" && state.currentPlayer === playerId) {
+    const pirateLairs = state.expansions.explorers_pirates?.mission === "pirate_lairs";
+    if (pirateLairs) {
+      const battleShip = legalExplorerPirateBattleShips(state, playerId)[0];
+      if (battleShip) return { type: "chase_ep_pirate", playerId, edgeId: battleShip.edge };
+      for (const ship of player.ships.filter((entry) => (entry.cargo?.crews ?? 0) > 0)) {
+        const lairTileId = state.board.edges[ship.edge].tiles.find((tileId) => {
+          const lair = state.expansions.explorers_pirates.pirateLairs?.[tileId];
+          return lair && !lair.captured && lair.crews.length < 3 && state.expansions.explorers_pirates.revealedTiles.includes(tileId);
+        });
+        if (lairTileId !== undefined) return { type: "unload_ep_crew", playerId, edgeId: ship.edge, tileId: lairTileId };
+      }
+    }
     const settlements = legalExplorerSettleVertices(state, playerId);
-    if (settlements.length) return { type: "found_settlement", playerId, vertexId: settlements[0] };
+    if (settlements.length && !pirateLairs) return { type: "found_settlement", playerId, vertexId: settlements[0] };
     const moves = legalShipMoves(state, playerId).filter((move) => {
       const ship = player.ships.find((entry) => entry.edge === move.fromEdge);
       return !(ship?.routesVisitedThisTurn ?? [move.fromEdge]).includes(move.toEdge);
@@ -409,8 +430,12 @@ export function chooseBotAction(state, playerId) {
       const middleX = (state.board.vertices[edge.a].x + state.board.vertices[edge.b].x) / 2;
       const middleY = (state.board.vertices[edge.a].y + state.board.vertices[edge.b].y) / 2;
       const distance = unseen.length ? Math.min(...unseen.map((tile) => Math.hypot(middleX - tile.x, middleY - tile.y))) : 0;
-      return { ...move, reveals, carrying: carrying.has(move.fromEdge), distance };
-    }).sort((a, b) => Number(b.carrying) - Number(a.carrying) || Number(b.reveals) - Number(a.reveals) || a.distance - b.distance);
+      const ship = player.ships.find((entry) => entry.edge === move.fromEdge);
+      const carryingCrew = pirateLairs && (ship?.cargo?.crews ?? 0) > 0;
+      const lairs = pirateLairs ? state.board.tiles.filter((tile) => tile.feature === "lair" && !state.expansions.explorers_pirates.pirateLairs?.[tile.id]?.captured) : [];
+      const lairDistance = carryingCrew && lairs.length ? Math.min(...lairs.map((tile) => Math.hypot(middleX - tile.x, middleY - tile.y))) : 0;
+      return { ...move, reveals, carrying: carrying.has(move.fromEdge), carryingCrew, distance, lairDistance };
+    }).sort((a, b) => Number(b.carryingCrew) - Number(a.carryingCrew) || Number(b.carrying) - Number(a.carrying) || Number(b.reveals) - Number(a.reveals) || (a.carryingCrew ? a.lairDistance - b.lairDistance : a.distance - b.distance));
     return candidates.length ? { type: "move_ship", playerId, fromEdge: candidates[0].fromEdge, toEdge: candidates[0].toEdge } : { type: "finish_movement", playerId };
   }
 
@@ -531,6 +556,10 @@ export function chooseBotAction(state, playerId) {
   }
   if (state.phase === "main" && state.currentPlayer === playerId) {
     if (state.dice === null) return { type: "roll", playerId };
+    if (state.expansions.explorers_pirates?.mission === "pirate_lairs" && (player.crewSupply ?? 0) > 0 && canPay(player, "crew")) {
+      const ship = player.ships.find((entry) => !entry.cargo?.settler && (entry.cargo?.crews ?? 0) < 2 && [state.board.edges[entry.edge].a, state.board.edges[entry.edge].b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId)));
+      if (ship) return { type: "load_ep_crew", playerId, edgeId: ship.edge };
+    }
     if (player.oldBoot) {
       const visible = (entry) => entry.structures.reduce((sum, building) => sum + (building.kind === "city" ? 2 : 1) + (building.metropolis ? 2 : 0), 0) + (entry.scenarioVP ?? 0) + (state.awardHolders.road === entry.id ? 2 : 0) + (state.awardHolders.army === entry.id ? 2 : 0)
         + (state.expansions.traders_barbarians?.wealthiestId === entry.id ? 1 : 0) - (state.expansions.traders_barbarians?.poorIds?.includes(entry.id) ? 2 : 0);
