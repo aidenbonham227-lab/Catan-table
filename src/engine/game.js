@@ -1,12 +1,12 @@
-import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261210c";
-import { createRuleSet } from "./rules.js?v=20261210c";
-import { initializeMerchantTrains, isMerchantTrains, legalWagonPlacements, wagonBonusPointsAtVertex, wagonOnRoadCount } from "./scenarios/merchant-trains.js?v=20261210c";
+import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261210e";
+import { createRuleSet } from "./rules.js?v=20261210e";
+import { initializeMerchantTrains, isMerchantTrains, legalWagonPlacements, wagonBonusPointsAtVertex, wagonOnRoadCount } from "./scenarios/merchant-trains.js?v=20261210e";
 
 export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"];
 export const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
 export const COMMODITIES = ["paper", "cloth", "coin"];
 export const CARD_TYPES = [...RESOURCES, ...COMMODITIES];
-export const COSTS = { road: { wood: 1, brick: 1 }, bridge: { wood: 1, brick: 2 }, ship: { wood: 1, sheep: 1 }, settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 }, harbor: { sheep: 2, ore: 2 }, crew: { sheep: 1, ore: 1 }, city: { wheat: 2, ore: 3 }, development: { sheep: 1, wheat: 1, ore: 1 }, knight: { sheep: 1, ore: 1 }, activate_knight: { wheat: 1 } };
+export const COSTS = { road: { wood: 1, brick: 1 }, bridge: { wood: 1, brick: 2 }, ship: { wood: 1, sheep: 1 }, settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 }, harbor: { wheat: 2, ore: 2 }, crew: { sheep: 1, ore: 1 }, city: { wheat: 2, ore: 3 }, development: { sheep: 1, wheat: 1, ore: 1 }, knight: { sheep: 1, ore: 1 }, activate_knight: { wheat: 1 } };
 export const RESOURCE_GLYPHS = { wood: "♣", brick: "▰", sheep: "❋", wheat: "✳", ore: "◆" };
 export const CARD_NAMES = { knight: "Knight", victory_point: "Victory point", monopoly: "Monopoly", year_of_plenty: "Year of plenty", road_building: "Road building" };
 const DEVELOPMENT_DECK = [...Array(14).fill("knight"), ...Array(5).fill("victory_point"), ...Array(2).fill("monopoly"), ...Array(2).fill("year_of_plenty"), ...Array(2).fill("road_building")];
@@ -26,6 +26,24 @@ function randomIndex(state, length) {
 
 function blankResources() { return Object.fromEntries(RESOURCES.map((resource) => [resource, 0])); }
 function blankCommodities() { return Object.fromEntries(COMMODITIES.map((commodity) => [commodity, 0])); }
+function emptyEpCargo() { return { settler: false, crews: 0, fish: 0, spices: 0, spiceSources: [] }; }
+function hasEpCargo(cargo = {}) { return Boolean(cargo.settler || cargo.crews || cargo.fish || cargo.spices); }
+function canFitEpCargo(cargo = {}, kind) {
+  const large = Number(Boolean(cargo.settler)) + Number((cargo.fish ?? 0) > 0);
+  const small = (cargo.crews ?? 0) + (cargo.spices ?? 0);
+  if (["settler", "fish"].includes(kind)) return large === 0 && small === 0;
+  return large === 0 && small < 2;
+}
+function moveEpCargoPiece(from, to, kind) {
+  if (kind === "settler") { from.settler = false; to.settler = true; }
+  else if (kind === "crew") { from.crews--; to.crews = (to.crews ?? 0) + 1; }
+  else if (kind === "fish") { from.fish--; to.fish = (to.fish ?? 0) + 1; }
+  else if (kind === "spices") {
+    from.spices--; to.spices = (to.spices ?? 0) + 1;
+    to.spiceSources ??= []; from.spiceSources ??= [];
+    to.spiceSources.push(from.spiceSources.shift() ?? null);
+  }
+}
 function makePlayer(id, name, { bot = false, difficulty = "normal", team = null } = {}) {
   return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), coins: 0, coinsUsedThisTurn: 0, bridges: [], fishTokens: [], fishReplacementAvailable: false, fishReplacementTurn: null, fishExchangeUsedTurn: null, oldBoot: false, builtThisActionPhase: false, pieces: { roads: 0, bridges: 0, ships: 0, settlements: 0, harbors: 0, settlers: 2, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], points: 0, bot, difficulty, team };
 }
@@ -1547,7 +1565,7 @@ function placeSettlement(state, player, vertexId, setup) {
   if (setupCity ? player.pieces.cities >= 4 : player.pieces.settlements >= 5) throw new Error(setupCity ? "You have used all four city pieces." : "You have used all five settlement pieces.");
   if (!setup) pay(state, player, COSTS.settlement);
   const kind = setupCity ? "city" : setupHarbor ? "harbor" : "settlement";
-  player.structures.push({ vertex: vertexId, kind });
+  player.structures.push({ vertex: vertexId, kind, ...(kind === "harbor" ? { cargo: emptyEpCargo() } : {}) });
   if (!setup && isMerchantTrains(state) && ["main", "paired_action"].includes(state.phase)) player.builtThisActionPhase = true;
   if (kind === "city") player.pieces.cities++;
   else if (kind === "harbor") player.pieces.harbors++;
@@ -2013,18 +2031,21 @@ export function reduceGame(state, action) {
       requireTurn(next, playerId);
       if (!isExplorersPirates(next) || !epHasLairs(next) || next.phase !== "main" || next.dice === null) throw new Error("Load crew during your action phase after rolling.");
       if ((player.crewSupply ?? 0) <= 0) throw new Error("All your crew pieces are already in play.");
+      const harbor = Number.isInteger(Number(action.vertexId)) ? player.structures.find((entry) => entry.vertex === Number(action.vertexId) && entry.kind === "harbor") : null;
       const ship = player.ships.find((entry) => {
-        if (entry.edge !== Number(action.edgeId) || entry.cargo?.settler || (entry.cargo?.crews ?? 0) >= 2) return false;
+        if (entry.edge !== Number(action.edgeId) || !canFitEpCargo(entry.cargo, "crew")) return false;
         const edge = next.board.edges[entry.edge];
         return edge && [edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId));
       });
-      if (!ship) throw new Error("Choose a ship beside one of your harbors with room for crew.");
+      if (action.vertexId !== undefined ? !harbor || !canFitEpCargo(harbor.cargo, "crew") : !ship) throw new Error("Choose one of your harbor basins or an adjacent ship with room for crew.");
       if (!canPay(player, "crew")) throw new Error("A crew costs 1 wool and 1 ore.");
-      ship.cargo ??= { settler: false, crews: 0, fish: 0, spices: 0 };
+      if (harbor) harbor.cargo ??= emptyEpCargo();
+      if (ship) ship.cargo ??= emptyEpCargo();
       pay(next, player, COSTS.crew);
-      ship.cargo.crews = (ship.cargo.crews ?? 0) + 1;
+      if (harbor) harbor.cargo.crews = (harbor.cargo.crews ?? 0) + 1;
+      else ship.cargo.crews = (ship.cargo.crews ?? 0) + 1;
       player.crewSupply--;
-      note(next, `${player.name} built and loaded a crew member onto a ship for 1 wool and 1 ore.`, "build");
+      note(next, `${player.name} built a crew member ${harbor ? "in a harbor basin" : "aboard a ship"} for 1 wool and 1 ore.`, "build");
       break;
     }
     case "unload_ep_crew": {
@@ -2065,10 +2086,10 @@ export function reduceGame(state, action) {
       requireTurn(next, playerId);
       if (!isExplorersPirates(next) || !epHasFish(next) || next.phase !== "movement") throw new Error("Load fish during the movement phase.");
       const tile = next.board.tiles[Number(action.tileId)];
-      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId) && !entry.cargo?.settler && (entry.cargo?.fish ?? 0) < 1 && (entry.cargo?.spices ?? 0) === 0 && next.board.edges[entry.edge]?.tiles.includes(tile?.id));
+      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId) && canFitEpCargo(entry.cargo, "fish") && next.board.edges[entry.edge]?.tiles.includes(tile?.id));
       if (!ship || !tile || tile.feature !== "fish_shoal" || !tile.fishHaul) throw new Error("Choose an empty ship beside a fish haul.");
       tile.fishHaul = false;
-      ship.cargo ??= { settler: false, crews: 0, fish: 0, spices: 0, spiceSources: [] };
+      ship.cargo ??= emptyEpCargo();
       ship.cargo.fish = 1;
       note(next, `${player.name} loaded a fish haul onto a ship.`, "build");
       break;
@@ -2077,9 +2098,9 @@ export function reduceGame(state, action) {
       requireTurn(next, playerId);
       if (!isExplorersPirates(next) || !epHasSpices(next) || next.phase !== "movement") throw new Error("Load spice sacks during the movement phase.");
       const tile = next.board.tiles[Number(action.tileId)];
-      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId) && !entry.cargo?.settler && (entry.cargo?.spices ?? 0) < 2 && (entry.cargo?.fish ?? 0) === 0 && next.board.edges[entry.edge]?.tiles.includes(tile?.id));
+      const ship = player.ships.find((entry) => entry.edge === Number(action.edgeId) && canFitEpCargo(entry.cargo, "spices") && next.board.edges[entry.edge]?.tiles.includes(tile?.id));
       if (!ship || !tile) throw new Error("Choose one of your ships beside a spice farm.");
-      ship.cargo ??= { settler: false, crews: 0, fish: 0, spices: 0, spiceSources: [] };
+      ship.cargo ??= emptyEpCargo();
       ship.cargo.spiceSources ??= [];
       if (tile.feature !== "spice_farm" || !tile.spiceCrewOwners?.includes(playerId) || (tile.spiceSacks ?? 0) <= 0 || tile.spiceSackOwners?.includes(playerId)) throw new Error("Choose an empty ship beside a spice farm where your crew has befriended the village and your sack remains.");
       tile.spiceSacks--;
@@ -2115,40 +2136,31 @@ export function reduceGame(state, action) {
       if (!isExplorersPirates(next) || next.phase !== "movement") throw new Error("Transfer cargo during the movement phase.");
       const kind = action.kind;
       const direction = action.direction;
-      if (![["fish", "spices"].includes(kind), ["store", "load", "swap"].includes(direction)].every(Boolean) || (direction === "swap" && kind !== "fish" && kind !== "spices")) throw new Error("Choose fish or spice cargo to transfer.");
+      if (!["fish", "spices", "settler", "crew"].includes(kind) || !["store", "load", "swap"].includes(direction)) throw new Error("Choose a cargo piece to transfer.");
       const edgeId = Number(action.edgeId);
       const vertexId = Number(action.vertexId);
-      const ship = player.ships.find((entry) => entry.edge === edgeId && !entry.cargo?.settler);
+      const ship = player.ships.find((entry) => entry.edge === edgeId);
       const harbor = player.structures.find((entry) => entry.vertex === vertexId && entry.kind === "harbor");
       const edge = next.board.edges[edgeId];
       if (!ship || !harbor || !edge || ![edge.a, edge.b].includes(vertexId)) throw new Error("Cargo can move only between your ship and a harbor settlement at its end.");
-      ship.cargo ??= { settler: false, crews: 0, fish: 0, spices: 0, spiceSources: [] };
+      ship.cargo ??= emptyEpCargo();
       ship.cargo.spiceSources ??= [];
-      harbor.cargo ??= { fish: 0, spices: 0, spiceSources: [] };
+      harbor.cargo ??= emptyEpCargo();
       harbor.cargo.spiceSources ??= [];
-      const shipKind = ship.cargo.fish ? "fish" : ship.cargo.spices ? "spices" : null;
-      const harborKind = harbor.cargo.fish ? "fish" : harbor.cargo.spices ? "spices" : null;
       if (direction === "swap") {
-        if (!shipKind || !harborKind || (shipKind === "fish" && !epHasFish(next)) || (shipKind === "spices" && !epHasSpices(next)) || (harborKind === "fish" && !epHasFish(next)) || (harborKind === "spices" && !epHasSpices(next))) throw new Error("A transshipment needs matching mission cargo in both the ship and harbor basin.");
-        [ship.cargo.fish, harbor.cargo.fish] = [harbor.cargo.fish ?? 0, ship.cargo.fish ?? 0];
-        [ship.cargo.spices, harbor.cargo.spices] = [harbor.cargo.spices ?? 0, ship.cargo.spices ?? 0];
-        [ship.cargo.spiceSources, harbor.cargo.spiceSources] = [harbor.cargo.spiceSources.slice(), ship.cargo.spiceSources.slice()];
+        const supported = (cargo) => (!cargo.fish || epHasFish(next)) && (!cargo.spices || epHasSpices(next)) && (!cargo.crews || epHasLairs(next));
+        if (!hasEpCargo(ship.cargo) || !hasEpCargo(harbor.cargo) || !supported(ship.cargo) || !supported(harbor.cargo)) throw new Error("A transshipment needs supported cargo in both the ship and harbor basin.");
+        for (const field of ["settler", "crews", "fish", "spices", "spiceSources"]) [ship.cargo[field], harbor.cargo[field]] = [harbor.cargo[field], ship.cargo[field]];
         note(next, `${player.name} transshipped cargo between a ship and harbor settlement.`, "build");
         break;
       }
-      if ((kind === "fish" && !epHasFish(next)) || (kind === "spices" && !epHasSpices(next))) throw new Error("That cargo is not part of this mission.");
-      const otherKind = kind === "fish" ? "spices" : "fish";
-      if (direction === "store") {
-        if ((ship.cargo[kind] ?? 0) < 1 || (harbor.cargo[otherKind] ?? 0) > 0 || (harbor.cargo[kind] ?? 0) >= (kind === "fish" ? 1 : 2)) throw new Error("The ship has no matching cargo or this harbor has no matching space.");
-        ship.cargo[kind]--;
-        harbor.cargo[kind] = (harbor.cargo[kind] ?? 0) + 1;
-        if (kind === "spices") harbor.cargo.spiceSources.push(ship.cargo.spiceSources.shift() ?? null);
-      } else {
-        if ((harbor.cargo[kind] ?? 0) < 1 || (ship.cargo[otherKind] ?? 0) > 0 || (ship.cargo[kind] ?? 0) >= (kind === "fish" ? 1 : 2)) throw new Error("This harbor has no matching cargo or the ship has no matching space.");
-        harbor.cargo[kind]--;
-        ship.cargo[kind] = (ship.cargo[kind] ?? 0) + 1;
-        if (kind === "spices") ship.cargo.spiceSources.push(harbor.cargo.spiceSources.shift() ?? null);
-      }
+      if ((kind === "fish" && !epHasFish(next)) || (kind === "spices" && !epHasSpices(next)) || (kind === "crew" && !epHasLairs(next))) throw new Error("That cargo is not part of this mission.");
+      const from = direction === "store" ? ship.cargo : harbor.cargo;
+      const to = direction === "store" ? harbor.cargo : ship.cargo;
+      const field = kind === "crew" ? "crews" : kind;
+      const available = kind === "settler" ? from.settler : (from[field] ?? 0) > 0;
+      if (!available || !canFitEpCargo(to, kind)) throw new Error("The source has no matching cargo or the destination has no capacity.");
+      moveEpCargoPiece(from, to, kind);
       note(next, `${player.name} ${direction === "store" ? "stored cargo at" : "loaded cargo from"} a harbor settlement.`, "build");
       break;
     }
@@ -2228,8 +2240,8 @@ export function reduceGame(state, action) {
       const coastal = building && next.board.vertices[building.vertex].edges.some((edgeId) => edgeHasSea(next, edgeId));
       if (!coastal) throw new Error("A harbor settlement upgrades one of your coastal settlements.");
       if (player.pieces.harbors >= 4) throw new Error("You have used all four harbor settlements.");
-      if (!canPay(player, "harbor")) throw new Error("A harbor settlement costs two wool and two ore.");
-      pay(next, player, COSTS.harbor); building.kind = "harbor"; building.cargo = { fish: 0, spices: 0, spiceSources: [] }; player.pieces.harbors++; player.pieces.settlements--;
+      if (!canPay(player, "harbor")) throw new Error("A harbor settlement costs two grain and two ore.");
+      pay(next, player, COSTS.harbor); building.kind = "harbor"; building.cargo = emptyEpCargo(); player.pieces.harbors++; player.pieces.settlements--;
       note(next, `${player.name} upgraded a coastal settlement to a harbor settlement.`, "build");
       updateAwards(next); checkVictory(next); break;
     }
@@ -2237,15 +2249,18 @@ export function reduceGame(state, action) {
       requireTurn(next, playerId);
       if (!isExplorersPirates(next) || next.phase !== "main" || next.dice === null) throw new Error("Build a settler during your build phase after rolling.");
       if (player.pieces.settlers <= 0) throw new Error("You have no settler pieces in your supply.");
-      const ship = player.ships.find((entry) => {
-        if (entry.edge !== Number(action.edgeId) || entry.cargo?.settler) return false;
-        const edge = next.board.edges[entry.edge];
-        return edge && [edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId));
-      });
-      if (!ship) throw new Error("Choose an empty ship beside one of your harbor settlements.");
+      const toHarbor = action.vertexId !== undefined && action.vertexId !== null;
+      const harbor = toHarbor ? player.structures.find((entry) => entry.vertex === Number(action.vertexId) && entry.kind === "harbor") : null;
+      const ship = toHarbor ? null : player.ships.find((entry) => entry.edge === Number(action.edgeId) && canFitEpCargo(entry.cargo, "settler") && [next.board.edges[entry.edge]?.a, next.board.edges[entry.edge]?.b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId)));
+      if (toHarbor ? !harbor || !canFitEpCargo(harbor.cargo, "settler") : !ship) throw new Error("Choose an empty harbor basin or a ship with room beside one of your harbor settlements.");
       if (!canPay(player, "settlement")) throw new Error("A settler costs one lumber, brick, wool, and grain.");
-      pay(next, player, COSTS.settlement); ship.cargo.settler = true; player.pieces.settlers--;
-      note(next, `${player.name} loaded a settler onto a ship.`, "build"); break;
+      if (harbor) harbor.cargo ??= emptyEpCargo();
+      if (ship) ship.cargo ??= emptyEpCargo();
+      pay(next, player, COSTS.settlement);
+      if (harbor) harbor.cargo.settler = true; else ship.cargo.settler = true;
+      player.pieces.settlers--;
+      note(next, `${player.name} built a settler ${harbor ? "in a harbor basin" : "aboard a ship"}.`, "build");
+      break;
     }
     case "build_road": {
       requireTurn(next, playerId); if (!["main", "paired_action", "between_build"].includes(next.phase)) throw new Error("Finish the current table step before building.");

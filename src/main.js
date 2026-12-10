@@ -1,11 +1,11 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261210c";
-import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210c";
-import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261210c";
-import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261210c";
-import { chooseBotAction } from "./engine/bots.js?v=20261210c";
-import { runBotSimulation } from "./engine/simulation.js?v=20261210c";
-import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210c";
-import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210c";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261210e";
+import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210e";
+import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261210e";
+import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261210e";
+import { chooseBotAction } from "./engine/bots.js?v=20261210e";
+import { runBotSimulation } from "./engine/simulation.js?v=20261210e";
+import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210e";
+import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210e";
 
 const app = document.querySelector("#app");
 const statusEl = document.querySelector("#table-status");
@@ -278,9 +278,10 @@ function boardGeometry(board, { preview = false, isEditor = false } = {}) {
     if (building.kind === "city") return `<g class="piece city-piece" transform="translate(${x},${y})"><path d="M-7 3v-8h4v3h4v-3h4v8l3 4h-18z" fill="${player.color}"/><path d="M-8 8h16" stroke="#fff9ed" stroke-width="1.6"/></g>`;
     const isHarbor = building.kind === "harbor";
     const cargo = building.cargo ?? { fish: 0, spices: 0 };
-    const cargoLabel = cargo.fish ? "F" : cargo.spices ? `${cargo.spices}S` : "";
+    const cargoLabel = cargo.settler ? "S" : cargo.fish ? "F" : cargo.crews && cargo.spices ? "2" : cargo.crews ? `${cargo.crews}C` : cargo.spices ? `${cargo.spices}P` : "";
+    const cargoDescription = [cargo.settler ? "settler" : "", cargo.fish ? "fish haul" : "", cargo.crews ? `${cargo.crews} crew` : "", cargo.spices ? `${cargo.spices} spice sacks` : ""].filter(Boolean).join(", ");
     const harborBadge = isHarbor ? `<circle cx="7" cy="-6" r="4.4" fill="#fff8e9" stroke="${player.color}" stroke-width="1.5"/><text x="7" y="-4.5" fill="${player.color}" font-size="4.5" font-weight="700" text-anchor="middle">${cargoLabel || "H"}</text>` : "";
-    return `<g class="piece settlement-piece ${isHarbor ? "harbor-settlement-piece" : ""}" transform="translate(${x},${y})" aria-label="${player.name}'s ${isHarbor ? `harbor settlement${cargoLabel ? ` storing ${cargoLabel}` : ""}` : "settlement"}"><path d="M-8 0 0-7 8 0v8h-16z" fill="${player.color}"/><path d="M-4 4h3v4h-3z" fill="#fff9ed"/>${harborBadge}</g>`;
+    return `<g class="piece settlement-piece ${isHarbor ? "harbor-settlement-piece" : ""}" transform="translate(${x},${y})" aria-label="${player.name}'s ${isHarbor ? `harbor settlement${cargoDescription ? ` storing ${cargoDescription}` : ""}` : "settlement"}"><path d="M-8 0 0-7 8 0v8h-16z" fill="${player.color}"/><path d="M-4 4h3v4h-3z" fill="#fff9ed"/>${harborBadge}</g>`;
   })).join("") : "";
   const markers = board.vertices.map((vertex) => {
     if (gameState?.players?.some((player) => player.structures.some((building) => building.vertex === vertex.id))) return "";
@@ -592,11 +593,11 @@ function renderGame() {
   const canShip = (seafarers || explorersPirates) && player && (explorersPirates ? canPay(player, "ship") : gameState.freeRoads > 0 || canPay(player, "ship")) && (legalShips(gameState, localPlayerId).length > 0 || canReplaceShip);
   const movableShips = (seafarers || explorersPirates) && player ? legalShipMoves(gameState, localPlayerId) : [];
   const canHarbor = explorersPirates && player && player.pieces.harbors < 4 && canPay(player, "harbor") && player.structures.some((building) => building.kind === "settlement" && gameState.board.vertices[building.vertex].edges.some((edgeId) => isEPCoastalRoute(gameState.board, edgeId)));
-  const canLoadSettler = explorersPirates && player && player.pieces.settlers > 0 && canPay(player, "settlement") && player.ships.some((ship) => !ship.cargo?.settler && [gameState.board.edges[ship.edge].a, gameState.board.edges[ship.edge].b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId)));
-  const canLoadCrew = pirateLairs && player && (player.crewSupply ?? 0) > 0 && canPay(player, "crew") && player.ships.some((ship) => !ship.cargo?.settler && (ship.cargo?.crews ?? 0) < 2 && [gameState.board.edges[ship.edge].a, gameState.board.edges[ship.edge].b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId)));
+  const canLoadSettler = explorersPirates && player && player.pieces.settlers > 0 && canPay(player, "settlement") && player.ships.some((ship) => !ship.cargo?.settler && !ship.cargo?.fish && (ship.cargo?.crews ?? 0) + (ship.cargo?.spices ?? 0) === 0 && [gameState.board.edges[ship.edge].a, gameState.board.edges[ship.edge].b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId)));
+  const canLoadCrew = pirateLairs && player && (player.crewSupply ?? 0) > 0 && canPay(player, "crew") && player.ships.some((ship) => !ship.cargo?.settler && !ship.cargo?.fish && (ship.cargo?.crews ?? 0) + (ship.cargo?.spices ?? 0) < 2 && [gameState.board.edges[ship.edge].a, gameState.board.edges[ship.edge].b].some((vertexId) => player.structures.some((building) => building.kind === "harbor" && building.vertex === vertexId)));
   const canUnloadCrew = pirateLairs && player && player.ships.some((ship) => (ship.cargo?.crews ?? 0) > 0 && gameState.board.edges[ship.edge].tiles.some((tileId) => { const tile = gameState.board.tiles[tileId]; const lair = gameState.expansions.explorers_pirates.pirateLairs?.[tileId]; return gameState.expansions.explorers_pirates.revealedTiles.includes(tileId) && ((lair && !lair.captured && lair.crews.length < 3) || (spiceMission && tile.feature === "spice_farm" && !tile.spiceCrewOwners?.includes(localPlayerId))); }));
-  const canLoadFish = fishMission && player && player.ships.some((ship) => (ship.cargo?.fish ?? 0) === 0 && (ship.cargo?.spices ?? 0) === 0 && gameState.board.edges[ship.edge].tiles.some((tileId) => gameState.board.tiles[tileId].feature === "fish_shoal" && gameState.board.tiles[tileId].fishHaul));
-  const canLoadSpice = spiceMission && player && player.ships.some((ship) => (ship.cargo?.spices ?? 0) < 2 && (ship.cargo?.fish ?? 0) === 0 && gameState.board.edges[ship.edge].tiles.some((tileId) => { const tile = gameState.board.tiles[tileId]; return tile.feature === "spice_farm" && tile.spiceCrewOwners?.includes(localPlayerId) && !tile.spiceSackOwners?.includes(localPlayerId) && (tile.spiceSacks ?? 0) > 0; }));
+  const canLoadFish = fishMission && player && player.ships.some((ship) => !ship.cargo?.settler && (ship.cargo?.fish ?? 0) === 0 && (ship.cargo?.crews ?? 0) === 0 && (ship.cargo?.spices ?? 0) === 0 && gameState.board.edges[ship.edge].tiles.some((tileId) => gameState.board.tiles[tileId].feature === "fish_shoal" && gameState.board.tiles[tileId].fishHaul));
+  const canLoadSpice = spiceMission && player && player.ships.some((ship) => !ship.cargo?.settler && (ship.cargo?.spices ?? 0) + (ship.cargo?.crews ?? 0) < 2 && (ship.cargo?.fish ?? 0) === 0 && gameState.board.edges[ship.edge].tiles.some((tileId) => { const tile = gameState.board.tiles[tileId]; return tile.feature === "spice_farm" && tile.spiceCrewOwners?.includes(localPlayerId) && !tile.spiceSackOwners?.includes(localPlayerId) && (tile.spiceSacks ?? 0) > 0; }));
   const canRollFish = fishMission && movementPhase && player && gameState.expansions.explorers_pirates.fishRollTurn !== gameState.turn;
   const dockEdges = new Set(legalExplorerCouncilDockEdges(gameState));
   const canDeliverCargo = fishMission && movementPhase && player && player.ships.some((ship) => (ship.cargo?.fish || ship.cargo?.spices) && dockEdges.has(ship.edge));
@@ -657,10 +658,18 @@ function renderGame() {
     shipActions.push(actionButton("mode-ship", "⛵", "Ship", explorersPirates && player?.pieces.ships >= 3 ? "Choose a ship to replace · 1 lumber · 1 wool" : "1 lumber · 1 wool", active && buildWindow && canShip, buildMode === "ship" ? "chosen" : ""));
     if (explorersPirates) {
       shipActions.push(actionButton("mode-load-settler", "♙", "Load settler", "1 each: lumber, brick, wool, grain", active && buildWindow && canLoadSettler, buildMode === "load_settler" ? "chosen" : ""));
-      shipActions.push(actionButton("mode-harbor", "⚓", "Harbor settlement", "Upgrade · 2 wool · 2 ore", active && buildWindow && canHarbor, buildMode === "harbor" ? "chosen" : ""));
+      shipActions.push(actionButton("mode-harbor", "⚓", "Harbor settlement", "Upgrade · 2 grain · 2 ore", active && buildWindow && canHarbor, buildMode === "harbor" ? "chosen" : ""));
+      for (const harbor of player?.structures.filter((building) => building.kind === "harbor") ?? []) {
+        const basin = harbor.cargo ?? { settler: false, crews: 0, fish: 0, spices: 0 };
+        const smallCargo = (basin.crews ?? 0) + (basin.spices ?? 0);
+        const emptyForLarge = !basin.settler && !(basin.fish > 0) && smallCargo === 0;
+        const roomForSmall = !basin.settler && !(basin.fish > 0) && smallCargo < 2;
+        if (active && buildWindow && (player?.pieces.settlers ?? 0) > 0 && canPay(player, "settlement") && emptyForLarge) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="build-ep-settler" data-vertex="${harbor.vertex}"><span class="action-icon">♙</span><span><b>Build settler in basin</b><small>Harbor ${harbor.vertex + 1} · settlement cost</small></span></button>`);
+        if (pirateLairs && active && buildWindow && (player?.crewSupply ?? 0) > 0 && canPay(player, "crew") && roomForSmall) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="build-ep-crew" data-vertex="${harbor.vertex}"><span class="action-icon">♟</span><span><b>Build crew in basin</b><small>Harbor ${harbor.vertex + 1} · 1 wool · 1 ore</small></span></button>`);
+      }
     }
     if (pirateLairs) {
-      shipActions.push(actionButton("mode-load-crew", "♟", "Build crew", "1 wool · 1 ore · load at a harbor · max 2", active && buildWindow && canLoadCrew, buildMode === "load_crew" ? "chosen" : ""));
+      shipActions.push(actionButton("mode-load-crew", "♟", "Build crew", "1 wool · 1 ore · into a basin or adjacent ship · 2 small pieces", active && buildWindow && canLoadCrew, buildMode === "load_crew" ? "chosen" : ""));
       shipActions.push(actionButton("mode-unload-crew", "⚔", spiceMission ? "Send crew ashore" : "Send crew to lair", "Movement phase · click a revealed lair or village", active && movementPhase && canUnloadCrew, buildMode === "unload_crew" ? "chosen" : ""));
       shipActions.push(actionButton("mode-chase-ep-pirate", "⚓", "Chase pirate", "Unmoved ship beside pirate · roll a 6", active && movementPhase && battleReadyShips.length > 0, buildMode === "chase_ep_pirate" ? "chosen" : ""));
     }
@@ -676,20 +685,31 @@ function renderGame() {
       }
     }
     if (explorersPirates && movementPhase && active && player) {
-      for (const ship of player.ships.filter((entry) => !entry.cargo?.settler)) {
+      for (const ship of player.ships) {
         const edge = gameState.board.edges[ship.edge];
         for (const vertexId of [edge.a, edge.b]) {
           const harbor = player.structures.find((building) => building.kind === "harbor" && building.vertex === vertexId);
           if (!harbor) continue;
           const stored = harbor.cargo ?? { fish: 0, spices: 0 };
           const shipCargo = ship.cargo ?? {};
-          const shipHasCargo = (shipCargo.fish ?? 0) > 0 || (shipCargo.spices ?? 0) > 0;
-          const harborHasCargo = (stored.fish ?? 0) > 0 || (stored.spices ?? 0) > 0;
-          if (shipHasCargo && harborHasCargo) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="${shipCargo.fish ? "fish" : "spices"}" data-direction="swap"><span class="action-icon">⇄</span><span><b>Swap cargo</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
-          if (shipCargo.fish > 0 && !(stored.spices > 0) && (stored.fish ?? 0) < 1) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="fish" data-direction="store"><span class="action-icon">🐟</span><span><b>Store fish</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
-          if (shipCargo.spices > 0 && !(stored.fish > 0) && (stored.spices ?? 0) < 2) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="spices" data-direction="store"><span class="action-icon">✿</span><span><b>Store spice</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
-          if (stored.fish > 0 && !(shipCargo.spices > 0) && (shipCargo.fish ?? 0) < 1) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="fish" data-direction="load"><span class="action-icon">🐟</span><span><b>Load stored fish</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
-          if (stored.spices > 0 && !(shipCargo.fish > 0) && (shipCargo.spices ?? 0) < 2) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="spices" data-direction="load"><span class="action-icon">✿</span><span><b>Load stored spice</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+          const shipHasCargo = Boolean(shipCargo.settler || shipCargo.crews || shipCargo.fish || shipCargo.spices);
+          const harborHasCargo = Boolean(stored.settler || stored.crews || stored.fish || stored.spices);
+          const shipKind = shipCargo.settler ? "settler" : shipCargo.fish ? "fish" : shipCargo.crews ? "crew" : "spices";
+          if (shipHasCargo && harborHasCargo) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="${shipKind}" data-direction="swap"><span class="action-icon">⇄</span><span><b>Swap cargo</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+          const harborSmall = (stored.crews ?? 0) + (stored.spices ?? 0);
+          const shipSmall = (shipCargo.crews ?? 0) + (shipCargo.spices ?? 0);
+          const harborEmptyLarge = !stored.settler && !(stored.fish > 0) && harborSmall === 0;
+          const shipEmptyLarge = !shipCargo.settler && !(shipCargo.fish > 0) && shipSmall === 0;
+          const harborCanTakeSmall = !stored.settler && !(stored.fish > 0) && harborSmall < 2;
+          const shipCanTakeSmall = !shipCargo.settler && !(shipCargo.fish > 0) && shipSmall < 2;
+          if (shipCargo.settler && harborEmptyLarge) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="settler" data-direction="store"><span class="action-icon">♙</span><span><b>Store settler</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+          if (stored.settler && shipEmptyLarge) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="settler" data-direction="load"><span class="action-icon">♙</span><span><b>Load basin settler</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+          if ((shipCargo.crews ?? 0) > 0 && harborCanTakeSmall) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="crew" data-direction="store"><span class="action-icon">♟</span><span><b>Store crew</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+          if ((stored.crews ?? 0) > 0 && shipCanTakeSmall) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="crew" data-direction="load"><span class="action-icon">♟</span><span><b>Load basin crew</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+          if (shipCargo.fish > 0 && harborEmptyLarge) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="fish" data-direction="store"><span class="action-icon">🐟</span><span><b>Store fish</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+          if (shipCargo.spices > 0 && harborCanTakeSmall) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="spices" data-direction="store"><span class="action-icon">✿</span><span><b>Store spice</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+          if (stored.fish > 0 && shipEmptyLarge) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="fish" data-direction="load"><span class="action-icon">🐟</span><span><b>Load stored fish</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
+          if (stored.spices > 0 && shipCanTakeSmall) shipActions.push(`<button class="action-tile ep-cargo-transfer" data-action="ep-cargo-transfer" data-edge="${ship.edge}" data-vertex="${vertexId}" data-kind="spices" data-direction="load"><span class="action-icon">✿</span><span><b>Load stored spice</b><small>Ship ${ship.edge + 1} · Harbor ${vertexId + 1}</small></span></button>`);
         }
       }
     }
@@ -1336,6 +1356,8 @@ app.addEventListener("click", async (event) => {
     case "roll-ep-fish": try { perform("roll_ep_fish"); } catch (error) { toast(error.message, "error"); } break;
     case "boost-ep-ship": try { perform("boost_ep_ship", { edgeId: Number(button.dataset.edge) }); render(); } catch (error) { toast(error.message, "error"); } break;
     case "ep-cargo-transfer": try { perform("transfer_ep_cargo", { edgeId: Number(button.dataset.edge), vertexId: Number(button.dataset.vertex), kind: button.dataset.kind, direction: button.dataset.direction }); render(); } catch (error) { toast(error.message, "error"); } break;
+    case "build-ep-settler": try { perform("build_settler", { vertexId: Number(button.dataset.vertex) }); render(); } catch (error) { toast(error.message, "error"); } break;
+    case "build-ep-crew": try { perform("load_ep_crew", { vertexId: Number(button.dataset.vertex) }); render(); } catch (error) { toast(error.message, "error"); } break;
     case "ep-fast-gold": try { perform("ep_fast_gold", { resource: button.dataset.resource }); render(); } catch (error) { toast(error.message, "error"); } break;
     case "mode-chase-ep-pirate": buildMode = buildMode === "chase_ep_pirate" ? null : "chase_ep_pirate"; render(); break;
     case "mode-harbor": buildMode = buildMode === "harbor" ? null : "harbor"; render(); break;
