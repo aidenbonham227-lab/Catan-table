@@ -1,4 +1,4 @@
-import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261209f";
+import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261209g";
 
 function cardTotal(player) { return [...RESOURCES, ...COMMODITIES].reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
 function cardCount(player, type) { return RESOURCES.includes(type) ? player.resources[type] : type === "coins" ? player.coins ?? 0 : player.commodities?.[type] ?? 0; }
@@ -37,6 +37,8 @@ function roadThatOpensSite(state, player) {
     for (const edgeId of state.board.vertices[current.vertexId].edges) {
       const edge = state.board.edges[edgeId];
       if (!edge.tiles.some((tileId) => state.board.tiles[tileId].terrain !== "sea")) continue;
+      if (state.expansions.traders_barbarians?.scenario === "barbarian_attack" && edge.tiles.some((tileId) => state.board.tiles[tileId].conquered)) continue;
+      if (!current.path.length && !legalRoads(state, player.id).includes(edgeId)) continue;
       const other = edge.a === current.vertexId ? edge.b : edge.a;
       const owner = state.players.find((entry) => entry.roads.includes(edgeId) || entry.bridges?.includes(edgeId));
       if (!owner && state.board.bridgeSites?.includes(edgeId)) continue;
@@ -83,7 +85,11 @@ function bankRatio(state, player, resource) {
   let ratio = Number(state.settings.tradeRatio ?? 4);
   for (const port of state.board.ports ?? []) {
     const edge = state.board.edges[port.edge];
-    if (!edge || ![edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.vertex === vertexId))) continue;
+    if (!edge || ![edge.a, edge.b].some((vertexId) => player.structures.some((building) => {
+      if (building.vertex !== vertexId) return false;
+      const adjacentTiles = state.board.vertices[vertexId]?.tiles ?? [];
+      return !adjacentTiles.length || !adjacentTiles.every((tileId) => state.board.tiles[tileId].conquered);
+    }))) continue;
     if (port.resource === resource) ratio = Math.min(ratio, 2);
     else if (!port.resource) ratio = Math.min(ratio, 3);
   }
@@ -304,6 +310,66 @@ function chooseSetupSpot(state, playerId) {
 export function chooseBotAction(state, playerId) {
   const player = state.players.find((entry) => entry.id === playerId);
   if (!player?.bot || state.gameOver) return null;
+
+  const barbarianScenario = state.expansions.traders_barbarians?.scenario === "barbarian_attack";
+  if (barbarianScenario && state.phase === "barbarian_card" && state.pendingBarbarianCard?.playerId === playerId) {
+    const coastal = state.board.coastalOrder.map((tileId) => state.board.tiles[tileId]);
+    const card = state.pendingBarbarianCard.type;
+    if (card === "capture") {
+      const tile = coastal.filter((entry) => entry.barbarianCount > 0).sort((a, b) => Number(b.conquered) - Number(a.conquered) || b.barbarianCount - a.barbarianCount)[0];
+      return tile ? { type: "resolve_barbarian_card", playerId, tileId: tile.id } : null;
+    }
+    if (card === "knighthood" || card === "swift_knight") {
+      if (player.pieces.knights <= 0) return { type: "resolve_barbarian_card", playerId, skip: true };
+      const occupied = new Set(state.players.flatMap((entry) => entry.barbarianKnights.map((knight) => knight.edge)));
+      const edges = card === "knighthood" ? state.board.tiles[state.board.castleHexId].edges : state.board.edges.map((edge) => edge.id);
+      const edgeId = edges.find((id) => !occupied.has(id));
+      return edgeId === undefined ? null : { type: "resolve_barbarian_card", playerId, edgeId };
+    }
+    if (card === "treason") {
+      const canUseSupply = (state.expansions.traders_barbarians.barbarianSupply ?? 0) > 0;
+      const destinations = coastal.filter((tile) => !tile.conquered && tile.barbarianCount < 3).sort((a, b) => a.barbarianCount - b.barbarianCount);
+      for (let first = 0; first < destinations.length; first++) for (let second = first + 1; second < destinations.length; second++) {
+        const destinationPair = [destinations[first], destinations[second]];
+        const sourceOptions = coastal.filter((tile) => !destinationPair.some((destination) => destination.id === tile.id)).sort((a, b) => b.barbarianCount - a.barbarianCount);
+        const occupiedSources = sourceOptions.filter((tile) => tile.barbarianCount > 0);
+        if (occupiedSources.length >= 2 || canUseSupply) {
+          const sources = [...occupiedSources, ...sourceOptions.filter((tile) => tile.barbarianCount === 0)].slice(0, 2);
+          return { type: "resolve_barbarian_card", playerId, sourceTileIds: sources.map((tile) => tile.id), destinationTileIds: destinationPair.map((tile) => tile.id) };
+        }
+      }
+      return { type: "resolve_barbarian_card", playerId, skip: true };
+    }
+  }
+
+  if (barbarianScenario && state.phase === "barbarian_movement" && state.currentPlayer === playerId) {
+    const coastal = state.board.coastalOrder.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.barbarianCount > 0);
+    const knightOptions = player.barbarianKnights.filter((knight) => knight.movedTurn !== state.turn).flatMap((knight) => {
+      const ordinary = legalBarbarianKnightMoves(state, playerId, knight.edge, 3);
+      const fast = player.resources.wheat > 0 ? legalBarbarianKnightMoves(state, playerId, knight.edge, 5) : [];
+      const scoreMove = (move, fastMove) => {
+        const scoring = coastal.reduce((sum, tile) => {
+          const before = player.barbarianKnights.filter((unit) => tile.edges.includes(unit.edge)).length;
+          const after = before + Number(tile.edges.includes(move.toEdge)) - Number(tile.edges.includes(knight.edge));
+          const beforeWin = before > tile.barbarianCount;
+          const afterWin = after > tile.barbarianCount;
+          return sum + (afterWin ? 10 : 0) - (beforeWin ? 10 : 0) + Math.min(after, tile.barbarianCount) * 0.5;
+        }, 0);
+        const leavesCastle = state.board.tiles[state.board.castleHexId].edges.includes(knight.edge) ? 8 : 0;
+        const approachesCoast = coastal.some((tile) => tile.edges.includes(move.toEdge)) ? 2 : 0;
+        return scoring + leavesCastle + approachesCoast - (fastMove ? 1 : 0);
+      };
+      return [
+        ...ordinary.map((move) => ({ ...move, fast: false })),
+        ...fast.filter((move) => move.steps > 3).map((move) => ({ ...move, fast: true })),
+      ].map((move) => ({ ...move, score: scoreMove(move, move.fast) }));
+    }).sort((a, b) => b.score - a.score || a.steps - b.steps);
+    if (knightOptions[0] && knightOptions[0].score > 0) {
+      const move = knightOptions[0];
+      return { type: "move_barbarian_knight", playerId, fromEdge: move.fromEdge, toEdge: move.toEdge, fast: move.fast };
+    }
+    return { type: "finish_barbarian_movement", playerId };
+  }
 
   if (state.phase === "knight_displace" && state.pendingKnightDisplacement?.playerId === playerId) {
     const destinations = legalKnightRelocations(state, playerId, state.pendingKnightDisplacement.fromVertex);

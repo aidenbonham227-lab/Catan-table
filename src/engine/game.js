@@ -1,5 +1,5 @@
-import { createBoard, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261209f";
-import { createRuleSet } from "./rules.js?v=20261209f";
+import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261209g";
+import { createRuleSet } from "./rules.js?v=20261209g";
 
 export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"];
 export const RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
@@ -39,7 +39,168 @@ function pipValue(number) { return number ? 6 - Math.abs(7 - number) : 0; }
 function isFishermen(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "fishermen"; }
 function isRivers(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "rivers"; }
 function isCaravans(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "caravans"; }
+function isBarbarianAttack(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "barbarian_attack"; }
 function isExplorersPirates(state) { return state.extensions.includes("explorers_pirates"); }
+function isBuildingConquered(state, building) {
+  const tiles = state.board.vertices[building.vertex]?.tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.terrain !== "sea") ?? [];
+  return isBarbarianAttack(state) && tiles.length > 0 && tiles.every((tile) => tile.conquered);
+}
+function refreshConqueredTiles(state) {
+  for (const tile of state.board.tiles) if (isBarbarianAttack(state) && Number.isInteger(tile.barbarianCount)) tile.conquered = tile.barbarianCount >= 3;
+}
+function gainBarbarianGold(state, player, amount) {
+  const paid = Math.min(Math.max(0, amount), Math.max(0, state.coinBank ?? 0));
+  player.coins = (player.coins ?? 0) + paid;
+  state.coinBank = Math.max(0, (state.coinBank ?? 0) - paid);
+  return paid;
+}
+function rollScenarioDice(state) { return 2 + randomIndex(state, 6) + randomIndex(state, 6); }
+function runCoastalBarbarianAttack(state) {
+  if (!isBarbarianAttack(state)) return;
+  const rolled = new Set();
+  for (let attempt = 0; attempt < 3 && state.expansions.traders_barbarians.barbarianSupply > 0; attempt++) {
+    let total = rollScenarioDice(state);
+    while (total === 7 || rolled.has(total)) total = rollScenarioDice(state);
+    rolled.add(total);
+    const tile = state.board.tiles.find((entry) => entry.number === total && state.board.coastalOrder.includes(entry.id));
+    if (!tile || tile.conquered) continue;
+    if (tile.barbarianCount < 3) {
+      tile.barbarianCount++;
+      state.expansions.traders_barbarians.barbarianSupply--;
+      if (tile.barbarianCount === 3) tile.conquered = true;
+    }
+  }
+  refreshConqueredTiles(state);
+  note(state, "The coastal barbarians attacked after the building was placed.", "warning");
+  recalculatePoints(state);
+}
+function barbarianEdgeGroup(state, edgeId) {
+  for (const [group, edges] of (state.board.castleEdgeGroups ?? []).entries()) if (edges.includes(edgeId)) return group;
+  const edge = state.board.edges[edgeId]; const a = state.board.vertices[edge.a]; const b = state.board.vertices[edge.b];
+  const degrees = ((Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI) % 180 + 180) % 180;
+  return Math.round(degrees / 60) % 3;
+}
+function distributeBarbarianPrisoners(state, tileId, participants, count) {
+  const expansion = state.expansions.traders_barbarians;
+  if (!participants.length || !count) return;
+  if (participants.length === 1) { participants[0].prisoners += count; return; }
+  if (count >= participants.length) {
+    participants.forEach((player) => { player.prisoners++; });
+    count -= participants.length;
+    if (count > 0) {
+      const most = Math.max(...participants.map((player) => player.barbarianKnights.filter((knight) => state.board.tiles[tileId].edges.includes(knight.edge)).length));
+      const leaders = participants.filter((player) => player.barbarianKnights.filter((knight) => state.board.tiles[tileId].edges.includes(knight.edge)).length === most);
+      let winner = leaders[0];
+      if (leaders.length > 1) {
+        let tied = leaders;
+        while (tied.length > 1) {
+          const rolls = tied.map((player) => ({ player, roll: rollScenarioDice(state) }));
+          const best = Math.max(...rolls.map((entry) => entry.roll));
+          tied = rolls.filter((entry) => entry.roll === best).map((entry) => entry.player);
+        }
+        winner = tied[0];
+        leaders.filter((player) => player.id !== winner.id).forEach((player) => gainBarbarianGold(state, player, 3));
+      }
+      winner.prisoners += count;
+    }
+    return;
+  }
+  let remaining = count;
+  const rankings = [];
+  while (rankings.length < participants.length) {
+    const rolls = participants.filter((player) => !rankings.some((entry) => entry.id === player.id)).map((player) => ({ player, roll: rollScenarioDice(state) }));
+    const high = Math.max(...rolls.map((entry) => entry.roll));
+    const leaders = rolls.filter((entry) => entry.roll === high);
+    if (leaders.length > 1) continue;
+    rankings.push(leaders[0].player);
+  }
+  for (const player of rankings) {
+    if (remaining > 0) { player.prisoners++; remaining--; }
+    else gainBarbarianGold(state, player, 3);
+  }
+}
+function resolveBarbarianBattles(state) {
+  if (!isBarbarianAttack(state)) return;
+  for (const tileId of state.board.coastalOrder ?? []) {
+    const tile = state.board.tiles[tileId];
+    if (!tile?.barbarianCount) continue;
+    const involved = state.players.map((player) => ({ player, knights: player.barbarianKnights.filter((knight) => tile.edges.includes(knight.edge)) }))
+      .filter((entry) => entry.knights.length).map((entry) => ({ ...entry.player, knights: entry.knights.length, ref: entry.player }));
+    const totalKnights = involved.reduce((sum, entry) => sum + entry.knights, 0);
+    if (totalKnights <= tile.barbarianCount) continue;
+    const captured = tile.barbarianCount;
+    distributeBarbarianPrisoners(state, tileId, involved.map((entry) => entry.ref), captured);
+    tile.barbarianCount = 0;
+    refreshConqueredTiles(state);
+    const die = 1 + randomIndex(state, 6);
+    const lostGroup = die === 1 || die === 6 ? 0 : die === 2 || die === 5 ? 1 : 2;
+    for (const entry of involved) for (const knight of [...entry.ref.barbarianKnights]) {
+      if (!tile.edges.includes(knight.edge) || barbarianEdgeGroup(state, knight.edge) !== lostGroup) continue;
+      entry.ref.barbarianKnights.splice(entry.ref.barbarianKnights.indexOf(knight), 1);
+      entry.ref.pieces.knights++;
+      gainBarbarianGold(state, entry.ref, 3);
+    }
+    note(state, `${captured} barbarian${captured === 1 ? " was" : "s were"} captured at hex ${tileId + 1}; the coastal hex is liberated.`, "build");
+  }
+  recalculatePoints(state);
+}
+
+function reshuffleBarbarianCards(state) {
+  const expansion = state.expansions.traders_barbarians;
+  if (!state.devDeck.length && expansion.cardDiscard.length) state.devDeck = shuffle(expansion.cardDiscard.splice(0));
+}
+
+function playBarbarianCard(state, player, action) {
+  const expansion = state.expansions.traders_barbarians;
+  const card = state.pendingBarbarianCard;
+  if (!isBarbarianAttack(state) || state.phase !== "barbarian_card" || state.pendingBarbarianCard?.playerId !== player.id) throw new Error("Choose the effect of the development card you just bought.");
+  const finish = () => { expansion.cardDiscard.push(card.type); state.pendingBarbarianCard = null; state.phase = "main"; };
+  if (card.type === "capture") {
+    const tile = state.board.tiles[Number(action.tileId)];
+    if (!tile || !state.board.coastalOrder.includes(tile.id) || tile.barbarianCount <= 0) throw new Error("Capture must remove one barbarian from a coastal hex that has one.");
+    tile.barbarianCount--; player.prisoners++;
+    refreshConqueredTiles(state); finish(); note(state, `${player.name} captured a barbarian and took it prisoner.`, "build");
+  } else if (card.type === "knighthood" || card.type === "swift_knight") {
+    if (player.pieces.knights <= 0) {
+      if (action.skip !== true && action.skip !== "true") throw new Error("You have no knights in your supply. Discard this card without effect to continue.");
+      finish(); note(state, `${player.name} had no knight in supply, so ${card.type.replaceAll("_", " ")} was discarded without effect.`, "system");
+      recalculatePoints(state); checkVictory(state); return;
+    }
+    if (action.skip === true || action.skip === "true") throw new Error("Discard this card without effect only when you have no knights in supply.");
+    const edgeId = Number(action.edgeId); const edge = state.board.edges[edgeId];
+    if (!edge || state.players.some((entry) => entry.barbarianKnights.some((knight) => knight.edge === edgeId))) throw new Error("Choose an edge without a knight.");
+    if (card.type === "knighthood" && !state.board.tiles[state.board.castleHexId].edges.includes(edgeId)) throw new Error("Knighthood places a knight on an empty castle edge.");
+    player.barbarianKnights.push({ edge: edgeId, movedTurn: -1 }); player.pieces.knights--; finish();
+    note(state, `${player.name} placed a knight with ${card.type === "knighthood" ? "Knighthood" : "Swift Knight"}.`, "build");
+  } else if (card.type === "treason") {
+    const sources = (action.sourceTileIds ?? []).map(Number); const destinations = (action.destinationTileIds ?? []).map(Number);
+    const coastal = state.board.coastalOrder.map((id) => state.board.tiles[id]);
+    const usableTiles = coastal.filter((tile) => !tile.conquered && tile.barbarianCount < 3);
+    const canStillPlay = usableTiles.some((first, index) => usableTiles.slice(index + 1).some((second) => {
+      const sourceCount = coastal.filter((tile) => tile.id !== first.id && tile.id !== second.id && tile.barbarianCount > 0).length;
+      return sourceCount >= 2 || expansion.barbarianSupply > 0;
+    }));
+    if (action.skip === true || action.skip === "true") {
+      if (canStillPlay) throw new Error("Treason can still be played. Choose two unconquered destinations and two different sources.");
+      finish(); note(state, `${player.name} had no legal Treason targets, so the card was discarded without effect.`, "system");
+      recalculatePoints(state); checkVictory(state); return;
+    }
+    if (sources.length !== 2 || destinations.length !== 2 || new Set(sources).size !== 2 || new Set(destinations).size !== 2) throw new Error("Treason moves barbarians from two different coastal hexes to two different destinations.");
+    const validCoast = (id) => state.board.coastalOrder.includes(id) && !state.board.tiles[id].conquered;
+    const sourceSet = new Set(sources);
+    if (sources.some((id) => !state.board.coastalOrder.includes(id)) || destinations.some((id) => !validCoast(id) || sourceSet.has(id))) throw new Error("Choose two coastal sources and two different unconquered destination hexes that are not either source.");
+    for (const [index, sourceId] of sources.entries()) {
+      const source = state.board.tiles[sourceId]; const destination = state.board.tiles[destinations[index]];
+      if (source.barbarianCount > 0) source.barbarianCount--;
+      else if (expansion.barbarianSupply > 0) expansion.barbarianSupply--;
+      else throw new Error("There are not enough barbarians on the board or in supply.");
+      destination.barbarianCount++;
+    }
+    gainBarbarianGold(state, player, 2); refreshConqueredTiles(state); finish();
+    note(state, `${player.name} played Treason, moving barbarians and taking 2 gold.`, "build");
+  } else throw new Error("That Barbarian Attack card is unknown.");
+  recalculatePoints(state); checkVictory(state);
+}
 function initializeFishermen(state) {
   if (!isFishermen(state)) return;
   const board = state.board;
@@ -255,9 +416,10 @@ function drawFishToken(state, player) {
 export function createGame({ names = ["You"], botCount = 3, settings = {}, extensions = ["core"], customMap = null, teams = false, tbScenario } = {}) {
   const rngState = Math.floor(Math.random() * 0x100000000) >>> 0;
   const scenario = tbScenario ?? settings.tbScenario ?? "fishermen";
-  const defaultTarget = extensions.includes("explorers_pirates") ? 8 : extensions.includes("traders_barbarians") && scenario === "caravans" ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : 14) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
+  const defaultTarget = extensions.includes("explorers_pirates") ? 8 : extensions.includes("traders_barbarians") && ["caravans", "barbarian_attack"].includes(scenario) ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : 14) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
   const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? defaultTarget, tbScenario: scenario, epMission: settings.epMission ?? "land_ho" };
-  if (extensions.includes("traders_barbarians") && !["fishermen", "rivers", "caravans"].includes(options.tbScenario)) throw new Error("That Traders & Barbarians scenario is documented but is not playable yet.");
+  if (extensions.includes("traders_barbarians") && !["fishermen", "rivers", "caravans", "barbarian_attack"].includes(options.tbScenario)) throw new Error("That Traders & Barbarians scenario is documented but is not playable yet.");
+  if (extensions.includes("traders_barbarians") && options.tbScenario === "barbarian_attack" && (extensions.includes("cities_knights") || extensions.includes("seafarers"))) throw new Error("Barbarian Attack with Cities & Knights or Seafarers needs official combination rules that this version has not implemented yet. Start Barbarian Attack on its own or remove that expansion.");
   if (extensions.includes("seafarers") && extensions.includes("explorers_pirates")) throw new Error("Explorers & Pirates uses a different ship system and cannot be combined with Seafarers.");
   if (extensions.includes("explorers_pirates") && (extensions.includes("cities_knights") || extensions.includes("traders_barbarians"))) throw new Error("This Land Ho! adaptation currently supports the core game, teams, and hidden tiles; Cities & Knights and Traders & Barbarians combinations are not implemented yet.");
   if (extensions.includes("explorers_pirates") && options.epMission !== "land_ho") throw new Error("Only the Land Ho! mission is playable in this digital adaptation so far.");
@@ -265,18 +427,26 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   const desired = Math.min(8, Math.max(players.length, names.length + botCount));
   while (players.length < desired) players.push(makePlayer(players.length, `Bot ${players.length}`, { bot: true, difficulty: options.botDifficulty }));
   if (teams && !extensions.includes("teams")) extensions = [...extensions, "teams"];
-  const gameMap = extensions.includes("explorers_pirates")
+  const gameMap = extensions.includes("traders_barbarians") && scenario === "barbarian_attack"
+    ? null
+    : extensions.includes("explorers_pirates")
     ? (customMap?.tiles?.some((tile) => tile.terrain === "sea") && customMap.tiles.some((tile) => tile.homeIsland) && customMap.tiles.some((tile) => tile.islandId && !tile.homeIsland) ? customMap : createExplorersPiratesMap())
     : extensions.includes("seafarers")
       ? (customMap?.tiles?.some((tile) => tile.terrain === "sea") ? customMap : createSeafarersMap())
     : customMap;
-  const board = createBoard({ customMap: gameMap, playerCount: players.length });
+  const board = extensions.includes("traders_barbarians") && scenario === "barbarian_attack" ? createBarbarianAttackMap() : createBoard({ customMap: gameMap, playerCount: players.length });
   const state = {
     version: 1, gameId: `${Date.now()}-${Math.random().toString(36).slice(2)}`, rngState, actionHistory: [], offerSequence: 1, players, board, settings: options, extensions, expansions: {}, teams: teams || extensions.includes("teams"), fog: null,
     phase: "setup_settlement", setupIndex: 0, setupOrder: [...players.map((p) => p.id), ...players.map((p) => p.id).reverse()], turn: 0, round: 0, currentPlayer: players[0].id,
-    dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, players.length > 6 ? 24 : players.length > 4 ? 18 : 12])), coinBank: 100, barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], pendingDefenseRewards: [], pendingProgressDiscards: [], pendingRollResolution: null, pendingKnightDisplacement: null, usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
+    dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : isBarbarianAttack({ extensions, expansions: { traders_barbarians: { scenario } } }) ? shuffle([...Array(4).fill("capture"), ...Array(14).fill("knighthood"), ...Array(4).fill("swift_knight"), ...Array(4).fill("treason")]) : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, players.length > 6 ? 24 : players.length > 4 ? 18 : 12])), coinBank: isBarbarianAttack({ extensions, expansions: { traders_barbarians: { scenario } } }) ? 40 : 100, barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], pendingDefenseRewards: [], pendingProgressDiscards: [], pendingRollResolution: null, pendingKnightDisplacement: null, usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
   };
   createRuleSet(extensions, options).initialize(state);
+  if (isBarbarianAttack(state)) {
+    state.board.robber = null;
+    state.expansions.traders_barbarians.barbarianSupply = 34;
+    state.expansions.traders_barbarians.cardDiscard = [];
+    state.players.forEach((player) => { player.barbarianKnights = []; player.prisoners = 0; player.pieces.knights = 6; });
+  }
   if (isExplorersPirates(state)) {
     state.players.forEach((player) => { player.coins = 2; });
     state.coinBank = Math.max(0, state.coinBank - state.players.length * 2);
@@ -331,7 +501,7 @@ export function legalVertices(state, playerId, setup = false) {
   if (!setup && player.pieces.settlements >= 5) return [];
   return state.board.vertices.filter((vertex) => {
     const landTiles = vertex.tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.terrain !== "sea");
-    if (!landTiles.length) return false;
+    if (!landTiles.length || landTiles.some((tile) => isBarbarianAttack(state) && tile.conquered)) return false;
     if (isExplorersPirates(state) && !setup && landTiles.some((tile) => tile.islandId && !tile.homeIsland && !(state.expansions.explorers_pirates?.revealedTiles ?? []).includes(tile.id))) return false;
     if (setup && (state.extensions.includes("seafarers") || isExplorersPirates(state)) && !landTiles.some((tile) => tile.homeIsland)) return false;
     if (setup && isExplorersPirates(state) && state.setupIndex < state.players.length
@@ -405,8 +575,8 @@ export function legalKnightMoves(state, playerId, fromVertex = null) {
 }
 
 function visibleVictoryPoints(state, player) {
-  const buildings = player.structures.reduce((sum, item) => sum + (item.kind === "city" || item.kind === "harbor" ? 2 : 1) + (item.metropolis ? 2 : 0), 0);
-  return buildings + (player.scenarioVP ?? 0) + (state.awardHolders.road === player.id ? 2 : 0) + (state.awardHolders.army === player.id ? 2 : 0)
+  const buildings = player.structures.filter((item) => !isBuildingConquered(state, item)).reduce((sum, item) => sum + (item.kind === "city" || item.kind === "harbor" ? 2 : 1) + (item.metropolis ? 2 : 0), 0);
+  return buildings + (isBarbarianAttack(state) ? Math.floor((player.prisoners ?? 0) / 2) : 0) + (player.scenarioVP ?? 0) + (state.awardHolders.road === player.id ? 2 : 0) + (state.awardHolders.army === player.id ? 2 : 0)
     + (isRivers(state) && state.expansions.traders_barbarians.wealthiestId === player.id ? 1 : 0)
     - (isRivers(state) && state.expansions.traders_barbarians.poorIds?.includes(player.id) ? 2 : 0);
 }
@@ -459,6 +629,7 @@ export function legalRoads(state, playerId, setupVertex = null) {
     if (roadAt(state, edge.id)) return false;
     if (isRivers(state) && state.board.bridgeSites?.includes(edge.id)) return false;
     if (!edge.tiles.some((tileId) => state.board.tiles[tileId].terrain !== "sea")) return false;
+    if (isBarbarianAttack(state) && edge.tiles.some((tileId) => state.board.tiles[tileId].conquered)) return false;
     if (isExplorersPirates(state) && edgeTouchesUnexploredIsland(state, edge.id)) return false;
     if (!isExplorersPirates(state) && state.players.some((entry) => (entry.ships ?? []).some((ship) => ship.edge === edge.id))) return false;
     if (isExplorersPirates(state) && state.players.reduce((sum, entry) => sum + (entry.ships ?? []).filter((ship) => ship.edge === edge.id).length, 0) >= 2) return false;
@@ -613,7 +784,7 @@ function legalExplorerShipMoves(state, player) {
 
 function recalculatePoints(state) {
   const caravanEdges = new Set(isCaravans(state) ? state.expansions.traders_barbarians.caravanRoutes.flatMap((route) => route.edges) : []);
-  for (const player of state.players) player.points = player.structures.reduce((sum, item) => sum + (item.kind === "city" || item.kind === "harbor" ? 2 : 1) + (item.metropolis ? 2 : 0) + (isCaravans(state) && state.board.vertices[item.vertex].edges.filter((edgeId) => caravanEdges.has(edgeId)).length >= 2 ? 1 : 0), 0) + player.development.filter((card) => card.type === "victory_point").length + (player.progressCards ?? []).filter((card) => card.victoryPoint).length + (player.scenarioVP ?? 0) + (state.expansions.cities_knights?.merchant?.playerId === player.id ? 1 : 0) + (isRivers(state) && state.expansions.traders_barbarians.wealthiestId === player.id ? 1 : 0) - (isRivers(state) && state.expansions.traders_barbarians.poorIds?.includes(player.id) ? 2 : 0);
+  for (const player of state.players) player.points = player.structures.filter((item) => !isBuildingConquered(state, item)).reduce((sum, item) => sum + (item.kind === "city" || item.kind === "harbor" ? 2 : 1) + (item.metropolis ? 2 : 0) + (isCaravans(state) && state.board.vertices[item.vertex].edges.filter((edgeId) => caravanEdges.has(edgeId)).length >= 2 ? 1 : 0), 0) + player.development.filter((card) => card.type === "victory_point").length + (player.progressCards ?? []).filter((card) => card.victoryPoint).length + (isBarbarianAttack(state) ? Math.floor((player.prisoners ?? 0) / 2) : 0) + (player.scenarioVP ?? 0) + (state.expansions.cities_knights?.merchant?.playerId === player.id ? 1 : 0) + (isRivers(state) && state.expansions.traders_barbarians.wealthiestId === player.id ? 1 : 0) - (isRivers(state) && state.expansions.traders_barbarians.poorIds?.includes(player.id) ? 2 : 0);
   if (state.awardHolders.road !== null) playerById(state, state.awardHolders.road).points += 2;
   if (state.awardHolders.army !== null) playerById(state, state.awardHolders.army).points += 2;
 }
@@ -645,6 +816,35 @@ export function longestTradeRoute(state, playerId) {
   return player ? roadLength(state, player) : 0;
 }
 
+export function legalBarbarianKnightMoves(state, playerId, fromEdge, maxSteps = 3) {
+  if (!isBarbarianAttack(state) || state.phase !== "barbarian_movement") return [];
+  const player = playerById(state, playerId);
+  const knight = player?.barbarianKnights?.find((entry) => entry.edge === Number(fromEdge));
+  if (!knight || knight.movedTurn === state.turn) return [];
+  const limit = Math.max(1, Math.min(5, Number(maxSteps) || 3));
+  const occupied = new Set(state.players.flatMap((entry) => entry.barbarianKnights.map((unit) => unit.edge)).filter((edgeId) => edgeId !== knight.edge));
+  const castleEdges = new Set(state.board.tiles[state.board.castleHexId]?.edges ?? []);
+  const queue = [{ edgeId: knight.edge, steps: 0, seen: new Set([knight.edge]) }];
+  const best = new Map();
+  while (queue.length) {
+    const current = queue.shift();
+    if (current.steps >= limit) continue;
+    const edge = state.board.edges[current.edgeId];
+    const vertices = [edge.a, edge.b];
+    for (const nextId of new Set(vertices.flatMap((vertexId) => state.board.vertices[vertexId].edges))) {
+      if (current.seen.has(nextId)) continue;
+      const steps = current.steps + 1;
+      const nextSeen = new Set(current.seen); nextSeen.add(nextId);
+      const prior = best.get(nextId);
+      if (prior === undefined || steps < prior) best.set(nextId, steps);
+      if (nextId !== knight.edge && !occupied.has(nextId) && !castleEdges.has(nextId)) queue.push({ edgeId: nextId, steps, seen: nextSeen });
+      else queue.push({ edgeId: nextId, steps, seen: nextSeen });
+    }
+  }
+  return [...best.entries()].filter(([edgeId, steps]) => steps > 0 && edgeId !== knight.edge && !occupied.has(edgeId) && !castleEdges.has(edgeId))
+    .map(([edgeId, steps]) => ({ fromEdge: knight.edge, toEdge: edgeId, steps }));
+}
+
 function updateAwards(state) {
   if (isExplorersPirates(state)) {
     state.awardHolders.road = null;
@@ -657,8 +857,8 @@ function updateAwards(state) {
   if (roads[0]?.value >= 5 && (roads.length === 1 || roads[0].value > roads[1].value)) state.awardHolders.road = roads[0].id;
   else if (roads[0]?.value >= 5 && roads[0].value === roads[1]?.value && roads.some((entry) => entry.id === roadHolder && entry.value === roads[0].value)) state.awardHolders.road = roadHolder;
   else if (roads[0]?.value < 5 || (roads[0]?.value === roads[1]?.value && !roads.some((entry) => entry.id === roadHolder && entry.value === roads[0].value))) state.awardHolders.road = null;
-  const armies = state.extensions.includes("cities_knights") ? [] : state.players.map((player) => ({ id: player.id, value: player.playedKnights })).sort((a, b) => b.value - a.value);
-  if (state.extensions.includes("cities_knights")) state.awardHolders.army = null;
+  const armies = state.extensions.includes("cities_knights") || isBarbarianAttack(state) ? [] : state.players.map((player) => ({ id: player.id, value: player.playedKnights })).sort((a, b) => b.value - a.value);
+  if (state.extensions.includes("cities_knights") || isBarbarianAttack(state)) state.awardHolders.army = null;
   const armyHolder = state.awardHolders.army;
   if (armies[0]?.value >= 3 && (armies.length === 1 || armies[0].value > armies[1].value)) state.awardHolders.army = armies[0].id;
   else if (armies[0]?.value >= 3 && armies[0].value === armies[1]?.value && armies.some((entry) => entry.id === armyHolder && entry.value === armies[0].value)) state.awardHolders.army = armyHolder;
@@ -670,7 +870,7 @@ function portRatio(state, player, resource) {
   let ratio = 4;
   for (const port of state.board.ports) {
     const edge = state.board.edges[port.edge];
-    if ([edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.vertex === vertexId))) {
+    if ([edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.vertex === vertexId && !isBuildingConquered(state, building)))) {
       if (port.resource === resource) ratio = Math.min(ratio, 2);
       else if (!port.resource) ratio = Math.min(ratio, 3);
     }
@@ -689,7 +889,7 @@ function production(state, total) {
     if (isFishermen(state) && tile.terrain === "lake" && tile.fishNumbers?.includes(total) && tile.id !== state.board.robber) {
       for (const vertexId of tile.vertices) { const building = structureAt(state, vertexId); if (building) fishChoices[building.playerId] += building.kind === "city" ? 2 : 1; }
     }
-    if (![tile.number, ...(tile.extraNumbers ?? [])].includes(total) || tile.id === state.board.robber || tile.terrain === "desert") continue;
+    if (![tile.number, ...(tile.extraNumbers ?? [])].includes(total) || tile.id === state.board.robber || tile.terrain === "desert" || tile.conquered) continue;
     if (tile.terrain === "sea") continue;
     if (tile.terrain === "gold_fields") {
       for (const vertexId of tile.vertices) {
@@ -702,7 +902,7 @@ function production(state, total) {
     if (!resource) continue;
     for (const vertexId of tile.vertices) {
       const building = structureAt(state, vertexId);
-      if (building) {
+      if (building && !isBuildingConquered(state, building)) {
         if (state.extensions.includes("cities_knights") && building.kind === "city") {
           const commodity = { forest: "paper", pasture: "cloth", mountains: "coin" }[tile.terrain];
           if (commodity) { yielded[building.playerId][resource]++; commodities[building.playerId][commodity]++; }
@@ -1058,6 +1258,12 @@ function finishRolledDice(state, total, playerId) {
     state.pendingDiscards = state.players.filter((player) => cardTotal(player) > state.settings.discardLimit + (state.extensions.includes("cities_knights") ? player.pieces.cityWalls * 2 : 0)).map((player) => ({ playerId: player.id, count: Math.floor(cardTotal(player) / 2) }));
     state.robberOwner = playerId; state.robberMovement = "roll";
     if (state.pendingDiscards.length) { state.phase = "discard"; note(state, "A 7! Players with more than the discard limit must discard half their cards.", "warning"); }
+    else if (isBarbarianAttack(state)) {
+      const victims = state.players.filter((player) => player.id !== playerId && Object.values(player.resources).some((count) => count > 0)).map((player) => player.id);
+      state.pendingRobberVictims = victims; state.robberOwner = playerId; state.robberMovement = "barbarian_seven"; state.returnPhase = "main"; state.returnDice = 7;
+      if (victims.length) { state.phase = "steal"; note(state, "A 7! Choose a player with resource cards to lose one at random.", "warning"); }
+      else { state.phase = "main"; note(state, "A 7! No opponent has a resource card to steal.", "system"); }
+    }
     else if (isExplorersPirates(state)) { state.phase = "main"; note(state, "A 7 causes discards in Land Ho!; there is no robber.", "system"); }
     else if (state.extensions.includes("cities_knights") && !state.barbarianAttacks) { state.phase = "main"; note(state, "The robber is inactive until the first barbarian attack.", "system"); }
     else { state.phase = "move_robber"; }
@@ -1171,7 +1377,7 @@ function requireTurn(state, playerId) {
 function placeSettlement(state, player, vertexId, setup) {
   if (!legalVertices(state, player.id, setup).includes(vertexId)) throw new Error("That settlement spot is not legal.");
   const setupHarbor = setup && isExplorersPirates(state) && state.setupIndex < state.players.length;
-  const setupCity = setup && !isExplorersPirates(state) && state.extensions.includes("cities_knights") && state.setupIndex >= state.players.length;
+  const setupCity = setup && !isExplorersPirates(state) && (state.extensions.includes("cities_knights") || isBarbarianAttack(state)) && state.setupIndex >= state.players.length;
   if (setupCity ? player.pieces.cities >= 4 : player.pieces.settlements >= 5) throw new Error(setupCity ? "You have used all four city pieces." : "You have used all five settlement pieces.");
   if (!setup) pay(state, player, COSTS.settlement);
   const kind = setupCity ? "city" : setupHarbor ? "harbor" : "settlement";
@@ -1201,6 +1407,7 @@ function placeSettlement(state, player, vertexId, setup) {
   }
   note(state, `${player.name} placed a ${setupCity ? "city" : setupHarbor ? "harbor settlement" : "settlement"}.`, "build");
   updateAwards(state);
+  if (!setup && isBarbarianAttack(state)) runCoastalBarbarianAttack(state);
 }
 
 function placeRoad(state, player, edgeId, setup) {
@@ -1275,7 +1482,14 @@ function discardCards(state, player, selection) {
   }
   if (!state.pendingDiscards.length) {
     state.currentPlayer = state.robberOwner;
-    if (isExplorersPirates(state)) { state.phase = "main"; note(state, "The discard step is complete; there is no robber in Land Ho!", "system"); }
+    if (isBarbarianAttack(state)) {
+      const playerId = state.robberOwner;
+      const victims = state.players.filter((entry) => entry.id !== playerId && Object.values(entry.resources).some((count) => count > 0)).map((entry) => entry.id);
+      state.pendingRobberVictims = victims; state.robberMovement = "barbarian_seven"; state.returnPhase = "main"; state.returnDice = 7;
+      if (victims.length) { state.phase = "steal"; note(state, "Discards are complete. Choose a player with resource cards to lose one at random.", "warning"); }
+      else { state.phase = "main"; note(state, "Discards are complete; no opponent has a resource card to steal.", "system"); }
+    }
+    else if (isExplorersPirates(state)) { state.phase = "main"; note(state, "The discard step is complete; there is no robber in Land Ho!", "system"); }
     else if (state.extensions.includes("cities_knights") && !state.barbarianAttacks) { state.phase = "main"; note(state, "The robber is inactive until the first barbarian attack.", "system"); }
     else state.phase = "move_robber";
   }
@@ -1560,7 +1774,8 @@ export function reduceGame(state, action) {
       const victimId = Number(action.victimId);
       if (!next.pendingRobberVictims.includes(victimId)) throw new Error("That player cannot be robbed from this hex.");
       const target = playerById(next, victimId);
-      const cards = CARD_TYPES.flatMap((type) => Array(getCardCount(target, type)).fill(type));
+      const stealable = next.robberMovement === "barbarian_seven" ? RESOURCES : CARD_TYPES;
+      const cards = stealable.flatMap((type) => Array(getCardCount(target, type)).fill(type));
       if (!cards.length) throw new Error("That player has no resource cards to steal.");
       const stolen = cards[randomIndex(next, cards.length)];
       removeCards(target, stolen, 1); addCards(player, stolen, 1);
@@ -1590,6 +1805,7 @@ export function reduceGame(state, action) {
       if (player.pieces.cities >= 4) throw new Error("You have used all four city pieces.");
       if (!canPay(player, "city")) throw new Error("A city costs two grain and three ore.");
       pay(next, player, COSTS.city); existing.kind = "city"; player.pieces.cities++; player.pieces.settlements--; if (isCaravans(next)) player.caravanDue = true; note(next, `${player.name} upgraded a settlement to a city.`, "build");
+      if (isBarbarianAttack(next)) runCoastalBarbarianAttack(next);
       if (next.phase === "between_build" && next.betweenBuildMode === "single") {
         advanceBetweenBuild(next, playerId);
         if (player.caravanDue) { player.caravanDue = false; startCaravanVote(next, playerId, { phase: next.phase, currentPlayer: next.currentPlayer }); }
@@ -1714,17 +1930,17 @@ export function reduceGame(state, action) {
     case "bank_trade": {
       requireTurn(next, playerId); if (!["main", "paired_action"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Roll and finish the robber step before trading.");
       const buyingGold = isRivers(next) && action.get === "coins";
-      const sellingForGold = isExplorersPirates(next) && action.get === "coins";
-      const spendingGold = isExplorersPirates(next) && action.give === "coins";
+      const sellingForGold = (isExplorersPirates(next) || isBarbarianAttack(next)) && action.get === "coins";
+      const spendingGold = (isExplorersPirates(next) || isBarbarianAttack(next)) && action.give === "coins";
       const canSellForGold = RESOURCES.includes(action.give) || (next.extensions.includes("cities_knights") && COMMODITIES.includes(action.give));
       if ((!CARD_TYPES.includes(action.give) && !spendingGold) || (!CARD_TYPES.includes(action.get) && !buyingGold && !sellingForGold) || ((buyingGold || sellingForGold) && !canSellForGold)) throw new Error("Choose cards in your hand and from the supply.");
       const trackRatio = next.extensions.includes("cities_knights") && COMMODITIES.includes(action.give) && player.progressTracks.trade >= 3 ? 2 : 4;
       const merchantFleetRatio = next.expansions.cities_knights?.merchantFleet?.playerId === playerId && next.expansions.cities_knights.merchantFleet.type === action.give ? 2 : 4;
       const hasGeneralPort = next.board.ports.some((port) => {
         const edge = next.board.edges[port.edge];
-        return !port.resource && [edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.vertex === vertexId));
+        return !port.resource && [edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.vertex === vertexId && !isBuildingConquered(next, building)));
       });
-      const portTradeRatio = spendingGold ? 2 : sellingForGold ? 3 : isExplorersPirates(next) && RESOURCES.includes(action.give) ? 3 : RESOURCES.includes(action.give) ? portRatio(next, player, action.give) : hasGeneralPort ? 3 : 4;
+      const portTradeRatio = spendingGold ? 2 : sellingForGold ? (isBarbarianAttack(next) ? portRatio(next, player, action.give) : 3) : isExplorersPirates(next) && RESOURCES.includes(action.give) ? 3 : RESOURCES.includes(action.give) ? portRatio(next, player, action.give) : hasGeneralPort ? 3 : 4;
       const merchantRatio = state.expansions.cities_knights?.merchant?.playerId === playerId && state.expansions.cities_knights.merchant.resource === action.give ? 2 : 4;
       const ratio = Math.min(Number(next.settings.tradeRatio), portTradeRatio, trackRatio, merchantFleetRatio, merchantRatio);
       const amount = Number(action.amount ?? ratio);
@@ -1762,6 +1978,24 @@ export function reduceGame(state, action) {
     case "buy_development": {
       requireTurn(next, playerId); if (!["main", "paired_action"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Roll and finish the robber step before buying a card.");
       if (next.extensions.includes("cities_knights")) throw new Error("Cities & Knights uses progress cards, not base development cards.");
+      if (isBarbarianAttack(next)) {
+        reshuffleBarbarianCards(next);
+        if (!next.devDeck.length) throw new Error("The Barbarian Attack development-card pile is empty.");
+        if (!canPay(player, "development")) throw new Error("A development card costs one wool, grain, and ore.");
+        pay(next, player, COSTS.development);
+        let type = next.devDeck.pop();
+        let replacements = 0;
+        while (type === "capture" && !next.board.coastalOrder.some((tileId) => next.board.tiles[tileId].barbarianCount > 0) && replacements++ < 26) {
+          next.expansions.traders_barbarians.cardDiscard.push(type);
+          reshuffleBarbarianCards(next);
+          if (!next.devDeck.length) throw new Error("The Barbarian Attack development-card pile is empty.");
+          type = next.devDeck.pop();
+        }
+        next.pendingBarbarianCard = { playerId, type };
+        next.phase = "barbarian_card";
+        note(next, `${player.name} bought a Barbarian Attack card: ${type.replaceAll("_", " ")}. Play it now.`, "build");
+        break;
+      }
       if (!next.devDeck.length) throw new Error("The development deck is empty.");
       if (!canPay(player, "development")) throw new Error("A development card costs one wool, grain, and ore.");
       pay(next, player, COSTS.development); const type = next.devDeck.pop(); player.development.push({ type, boughtTurn: next.turn }); note(next, `${player.name} bought a development card.`, "build"); checkVictory(next); break;
@@ -1776,6 +2010,35 @@ export function reduceGame(state, action) {
       if (card.type === "monopoly") { const resource = action.resource; if (!RESOURCES.includes(resource)) throw new Error("Choose a resource for Monopoly."); let count = 0; for (const other of next.players) if (other.id !== playerId) { count += other.resources[resource]; other.resources[resource] = 0; } player.resources[resource] += count; player.development.splice(player.development.indexOf(card), 1); next.usedDevelopment = true; note(next, `${player.name} played Monopoly and collected ${count} ${resource}.`, "build"); }
       if (card.type === "year_of_plenty") { const picks = action.resources ?? []; if (picks.length !== 2 || picks.some((resource) => !RESOURCES.includes(resource))) throw new Error("Choose two resources."); if (picks.some((resource) => next.bank[resource] < 1)) throw new Error("The bank does not have those cards available."); for (const resource of picks) { player.resources[resource]++; next.bank[resource]--; } player.development.splice(player.development.indexOf(card), 1); next.usedDevelopment = true; note(next, `${player.name} played Year of Plenty.`, "build"); }
       if (card.type === "road_building") { player.development.splice(player.development.indexOf(card), 1); next.freeRoads = 2; next.usedDevelopment = true; note(next, `${player.name} played Road Building. Place up to two free roads.`, "build"); }
+      break;
+    }
+    case "resolve_barbarian_card": {
+      requireTurn(next, playerId);
+      playBarbarianCard(next, player, action);
+      break;
+    }
+    case "move_barbarian_knight": {
+      requireTurn(next, playerId);
+      if (!isBarbarianAttack(next) || next.phase !== "barbarian_movement") throw new Error("Move knights only in the end-of-turn phase of Barbarian Attack.");
+      const fromEdge = Number(action.fromEdge); const toEdge = Number(action.toEdge);
+      const legal = legalBarbarianKnightMoves(next, playerId, fromEdge, action.fast ? 5 : 3).find((move) => move.toEdge === toEdge);
+      if (!legal) throw new Error("Move this knight no more than three connected edges, or spend one grain to move up to five.");
+      if (action.fast && !canPay(player, { wheat: 1 })) throw new Error("A five-edge knight move costs one grain.");
+      const knight = player.barbarianKnights.find((entry) => entry.edge === fromEdge);
+      if (action.fast) pay(next, player, { wheat: 1 });
+      knight.edge = toEdge; knight.movedTurn = next.turn;
+      note(next, `${player.name} moved a knight ${legal.steps} edge${legal.steps === 1 ? "" : "s"}.`, "build");
+      break;
+    }
+    case "finish_barbarian_movement": {
+      requireTurn(next, playerId);
+      if (!isBarbarianAttack(next) || next.phase !== "barbarian_movement") throw new Error("Finish the knight-movement phase first.");
+      const castleEdges = new Set(next.board.tiles[next.board.castleHexId]?.edges ?? []);
+      if (player.barbarianKnights.some((knight) => castleEdges.has(knight.edge) && knight.movedTurn !== next.turn)) throw new Error("Every knight on the castle must move this turn.");
+      resolveBarbarianBattles(next);
+      recalculatePoints(next);
+      checkVictory(next);
+      if (!next.gameOver) endTurn(next);
       break;
     }
     case "fish_action": {
@@ -1852,7 +2115,7 @@ export function reduceGame(state, action) {
       const targetId = Number(action.targetId); const target = playerById(next, targetId);
       if (!target || target.id === playerId) throw new Error("Choose another player for the offer.");
       const giveCount = Number(action.giveCount); const getCount = Number(action.getCount);
-      const tradeTypes = [...CARD_TYPES, ...((isRivers(next) || isExplorersPirates(next)) ? ["coins"] : [])];
+      const tradeTypes = [...CARD_TYPES, ...((isRivers(next) || isExplorersPirates(next) || isBarbarianAttack(next)) ? ["coins"] : [])];
       if (!tradeTypes.includes(action.give) || !tradeTypes.includes(action.get) || action.give === action.get || !Number.isInteger(giveCount) || !Number.isInteger(getCount) || giveCount < 0 || getCount < 0 || giveCount + getCount === 0) throw new Error("Choose a valid trade offer with at least one card on either side.");
       if (getCardCount(player, action.give) < giveCount) throw new Error("You don't have enough cards to offer that trade.");
       next.offerSequence ??= next.offers.reduce((max, offer) => Math.max(max, Number(offer.id) || 0), 0) + 1;
@@ -1903,6 +2166,10 @@ export function reduceGame(state, action) {
           next.phase = "movement";
           for (const ship of player.ships) { ship.movementLeft = 4; ship.routesVisitedThisTurn = [ship.edge]; }
           note(next, `${player.name} begins the movement phase. Ships may move up to four routes and settler ships may found settlements.`, "system");
+        }
+        else if (isBarbarianAttack(next)) {
+          next.phase = "barbarian_movement";
+          note(next, `${player.name} may move each knight up to three edges, then expel barbarians from the coast.`, "system");
         }
         else if (next.extensions.includes("cities_knights") && player.progressCards.length > 4) next.phase = "progress_discard";
         else {

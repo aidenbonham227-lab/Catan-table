@@ -1,5 +1,5 @@
-export const TERRAIN = ["forest", "hills", "pasture", "fields", "mountains", "desert", "sea", "gold_fields", "swamp", "oasis"];
-export const TERRAIN_LABELS = { forest: "Forest", hills: "Hills", pasture: "Pasture", fields: "Fields", mountains: "Mountains", desert: "Desert", sea: "Sea", gold_fields: "Gold fields", swamp: "Swamp", oasis: "Oasis" };
+export const TERRAIN = ["forest", "hills", "pasture", "fields", "mountains", "desert", "sea", "gold_fields", "swamp", "oasis", "castle"];
+export const TERRAIN_LABELS = { forest: "Forest", hills: "Hills", pasture: "Pasture", fields: "Fields", mountains: "Mountains", desert: "Desert", sea: "Sea", gold_fields: "Gold fields", swamp: "Swamp", oasis: "Oasis", castle: "Castle" };
 export const RESOURCE_FOR_TERRAIN = { forest: "wood", hills: "brick", pasture: "sheep", fields: "wheat", mountains: "ore" };
 export const RESOURCE_LABELS = { wood: "Lumber", brick: "Brick", sheep: "Wool", wheat: "Grain", ore: "Ore" };
 const NORMAL_TERRAINS = ["forest", "forest", "forest", "forest", "hills", "hills", "hills", "pasture", "pasture", "pasture", "pasture", "fields", "fields", "fields", "fields", "mountains", "mountains", "mountains", "desert"];
@@ -96,7 +96,7 @@ export function createBoard({ customMap, playerCount = 4 } = {}) {
       edgeIds.push(id);
     }
     const terrain = terrains[index];
-    return { id: index, q, r, x: center.x, y: center.y, terrain, number: terrain === "desert" || terrain === "sea" ? null : numbers[numberIndex++], islandId: null, homeIsland: false, vertices: vertexIds, edges: edgeIds };
+    return { id: index, q, r, x: center.x, y: center.y, terrain, number: ["desert", "sea", "castle"].includes(terrain) ? null : numbers[numberIndex++], islandId: null, homeIsland: false, vertices: vertexIds, edges: edgeIds };
   });
   for (const tile of tiles) {
     tile.vertices.forEach((id) => vertices[id].tiles.push(tile.id));
@@ -131,7 +131,7 @@ export function createBoard({ customMap, playerCount = 4 } = {}) {
       if (TERRAIN.includes(custom.terrain)) target.terrain = custom.terrain;
       target.islandId = custom.islandId ?? null;
       target.homeIsland = Boolean(custom.homeIsland);
-      target.number = ["desert", "sea", "oasis"].includes(target.terrain) ? null : (custom.number === null ? null : Number(custom.number || target.number));
+      target.number = ["desert", "sea", "oasis", "castle"].includes(target.terrain) ? null : (custom.number === null ? null : Number(custom.number || target.number));
     });
     if (Array.isArray(customMap.ports)) {
       const usableCoast = board.edges.filter((edge) => {
@@ -191,6 +191,42 @@ export function createBoard({ customMap, playerCount = 4 } = {}) {
       });
     }
   }
+  return board;
+}
+
+export function createBarbarianAttackMap() {
+  const board = createBoard({ playerCount: 4 });
+  const outer = board.tiles.filter((tile) => Math.max(Math.abs(tile.q), Math.abs(tile.r), Math.abs(tile.q + tile.r)) === 2)
+    .sort((a, b) => Math.atan2(a.y - board.offset, a.x - board.offset) - Math.atan2(b.y - board.offset, b.x - board.offset));
+  const inner = board.tiles.filter((tile) => !outer.includes(tile));
+  const castle = outer.find((tile) => tile.q === -2 && tile.r === 0) ?? outer[0];
+  const desert = outer.find((tile) => tile.q === 2 && tile.r === 0) ?? outer[6];
+  const coastTerrain = ["hills", "hills", "forest", "forest", "pasture", "pasture", "pasture", "fields", "fields", "mountains"];
+  const innerTerrain = ["hills", "forest", "pasture", "fields", "fields", "mountains", "mountains"];
+  const productiveCoast = outer.filter((tile) => tile !== castle && tile !== desert);
+  productiveCoast.forEach((tile, index) => { tile.terrain = coastTerrain[index]; tile.number = null; tile.barbarianCount = 0; tile.conquered = false; });
+  inner.forEach((tile, index) => { tile.terrain = innerTerrain[index]; tile.number = null; tile.barbarianCount = 0; tile.conquered = false; });
+  castle.terrain = "castle"; castle.number = null; castle.barbarianCount = 0; castle.conquered = false;
+  desert.terrain = "desert"; desert.number = null; desert.barbarianCount = 0; desert.conquered = false;
+  // The first coastal 4 sits beside the castle; the route order below starts there.
+  const coastalNumbers = [4, 3, 2, 5, 6, 8, 9, 10, 11, 12];
+  productiveCoast.forEach((tile, index) => { tile.number = coastalNumbers[index]; });
+  inner.forEach((tile, index) => { tile.number = [3, 4, 5, 6, 8, 9, 10][index]; });
+  productiveCoast.find((tile) => tile.number === 2).barbarianCount = 1;
+  productiveCoast.find((tile) => tile.number === 12).barbarianCount = 1;
+  const directionGroup = (edgeId) => {
+    const edge = board.edges[edgeId]; const a = board.vertices[edge.a]; const b = board.vertices[edge.b];
+    let degrees = ((Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI) % 180 + 180) % 180;
+    return Math.round(degrees / 60) % 3;
+  };
+  board.castleHexId = castle.id;
+  board.castleEdgeGroups = [0, 1, 2].map((group) => castle.edges.filter((edgeId) => directionGroup(edgeId) === group));
+  const coastalOrder = [...productiveCoast].sort((a, b) => Math.atan2(a.y - board.offset, a.x - board.offset) - Math.atan2(b.y - board.offset, b.x - board.offset));
+  const start = coastalOrder.findIndex((tile) => tile.number === 4);
+  board.coastalOrder = [...coastalOrder.slice(start), ...coastalOrder.slice(0, start)].map((tile) => tile.id);
+  board.robber = null;
+  board.pirate = null;
+  board.fishingGrounds = [];
   return board;
 }
 
