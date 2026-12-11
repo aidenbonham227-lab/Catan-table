@@ -583,9 +583,12 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
       ? (customMap?.tiles?.some((tile) => tile.terrain === "sea") ? customMap : createSeafarersMap())
     : customMap;
   const board = extensions.includes("traders_barbarians") && scenario === "barbarian_attack" ? createBarbarianAttackMap() : createBoard({ customMap: gameMap, playerCount: players.length });
+  const setupOrder = extensions.includes("explorers_pirates")
+    ? [...players.map((p) => p.id), ...players.map((p) => p.id).reverse(), ...players.flatMap((p) => [p.id, p.id])]
+    : [...players.map((p) => p.id), ...players.map((p) => p.id).reverse()];
   const state = {
     version: 1, gameId: `${Date.now()}-${Math.random().toString(36).slice(2)}`, rngState, actionHistory: [], offerSequence: 1, players, board, settings: options, extensions, expansions: {}, teams: teams || extensions.includes("teams"), fog: null,
-    phase: "setup_settlement", setupIndex: 0, setupOrder: [...players.map((p) => p.id), ...players.map((p) => p.id).reverse()], turn: 0, round: 0, currentPlayer: players[0].id,
+    phase: "setup_settlement", setupIndex: 0, setupOrder, setupVerticesByPlayer: {}, turn: 0, round: 0, currentPlayer: setupOrder[0],
     dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : isBarbarianAttack({ extensions, expansions: { traders_barbarians: { scenario } } }) ? shuffle([...Array(4).fill("capture"), ...Array(14).fill("knighthood"), ...Array(4).fill("swift_knight"), ...Array(4).fill("treason")]) : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, players.length > 6 ? 24 : players.length > 4 ? 18 : 12])), coinBank: isBarbarianAttack({ extensions, expansions: { traders_barbarians: { scenario } } }) ? 40 : 100, barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], pendingDefenseRewards: [], pendingProgressDiscards: [], pendingRollResolution: null, pendingKnightDisplacement: null, usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
   };
   createRuleSet(extensions, options).initialize(state);
@@ -614,18 +617,53 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
     state.expansions.cities_knights.metropolises = { science: null, trade: null, politics: null };
   }
   if (options.setupVariant === "quick") {
-    for (const playerId of state.setupOrder) {
-      const player = playerById(state, playerId);
-      state.currentPlayer = playerId;
-      const spots = legalVertices(state, playerId, true).filter((vertexId) => legalRoads(state, playerId, vertexId).length > 0).map((vertexId) => ({ vertexId, score: state.board.vertices[vertexId].tiles.reduce((sum, tileId) => sum + pipValue(state.board.tiles[tileId].number), 0) })).sort((a, b) => b.score - a.score);
-      const chosen = spots[randomIndex(state, Math.min(3, spots.length))];
-      if (!chosen) throw new Error("The board ran out of legal setup spots.");
-      placeSettlement(state, player, chosen.vertexId, true);
-      state.lastSetupVertex = chosen.vertexId;
-      const roads = legalRoads(state, playerId, chosen.vertexId);
-      if (!roads.length) throw new Error("The board ran out of legal setup roads.");
-      placeRoad(state, player, roads[randomIndex(state, roads.length)], true);
-      state.setupIndex++;
+    if (isExplorersPirates(state)) {
+      const order = state.players.map((p) => p.id);
+      const pickSpot = (playerId) => {
+        const spots = legalVertices(state, playerId, true).map((vertexId) => ({ vertexId, score: state.board.vertices[vertexId].tiles.reduce((sum, tileId) => sum + pipValue(state.board.tiles[tileId].number), 0) })).sort((a, b) => b.score - a.score);
+        const chosen = spots[randomIndex(state, Math.min(3, spots.length))];
+        if (!chosen) throw new Error("The board ran out of legal setup spots.");
+        return chosen.vertexId;
+      };
+      order.forEach((playerId, index) => {
+        state.setupIndex = index; state.currentPlayer = playerId;
+        const vertexId = pickSpot(playerId);
+        placeSettlement(state, playerById(state, playerId), vertexId, true);
+        state.setupVerticesByPlayer[playerId] = { harborVertex: vertexId };
+      });
+      [...order].reverse().forEach((playerId, index) => {
+        state.setupIndex = order.length + index; state.currentPlayer = playerId;
+        const vertexId = pickSpot(playerId);
+        placeSettlement(state, playerById(state, playerId), vertexId, true);
+        state.setupVerticesByPlayer[playerId].settlementVertex = vertexId;
+      });
+      order.forEach((playerId, index) => {
+        const player = playerById(state, playerId);
+        state.setupIndex = order.length * 2 + index * 2; state.currentPlayer = playerId;
+        const settlementVertex = state.setupVerticesByPlayer[playerId].settlementVertex;
+        state.lastSetupVertex = settlementVertex;
+        const roads = legalRoads(state, playerId, settlementVertex);
+        if (!roads.length) throw new Error("The board ran out of legal setup roads.");
+        placeRoad(state, player, roads[randomIndex(state, roads.length)], true);
+        state.setupIndex++;
+        const ships = legalExplorerStarterShipEdges(state, playerId);
+        if (!ships.length) throw new Error("The board ran out of sea routes for a starting settler ship.");
+        placeExplorerStarterShip(state, player, state.setupVerticesByPlayer[playerId].harborVertex, ships[randomIndex(state, ships.length)]);
+      });
+    } else {
+      for (const playerId of state.setupOrder) {
+        const player = playerById(state, playerId);
+        state.currentPlayer = playerId;
+        const spots = legalVertices(state, playerId, true).filter((vertexId) => legalRoads(state, playerId, vertexId).length > 0).map((vertexId) => ({ vertexId, score: state.board.vertices[vertexId].tiles.reduce((sum, tileId) => sum + pipValue(state.board.tiles[tileId].number), 0) })).sort((a, b) => b.score - a.score);
+        const chosen = spots[randomIndex(state, Math.min(3, spots.length))];
+        if (!chosen) throw new Error("The board ran out of legal setup spots.");
+        placeSettlement(state, player, chosen.vertexId, true);
+        state.lastSetupVertex = chosen.vertexId;
+        const roads = legalRoads(state, playerId, chosen.vertexId);
+        if (!roads.length) throw new Error("The board ran out of legal setup roads.");
+        placeRoad(state, player, roads[randomIndex(state, roads.length)], true);
+        state.setupIndex++;
+      }
     }
     state.phase = "main"; state.setupIndex = state.setupOrder.length; state.turn = 0; state.round = 0; state.currentPlayer = state.players[0].id;
     note(state, "Quick setup is complete. Roll to begin the game.", "system");
@@ -793,6 +831,15 @@ export function legalRoads(state, playerId, setupVertex = null) {
       return state.board.vertices[vertexId].edges.some((edgeId) => player.roads.includes(edgeId) || (player.bridges ?? []).includes(edgeId));
     });
   }).map((edge) => edge.id);
+}
+
+export function legalExplorerStarterShipEdges(state, playerId) {
+  if (!isExplorersPirates(state)) return [];
+  const harborVertex = state.setupVerticesByPlayer?.[playerId]?.harborVertex
+    ?? playerById(state, playerId)?.structures.find((building) => building.kind === "harbor")?.vertex;
+  if (harborVertex == null) return [];
+  return state.board.vertices[harborVertex].edges.filter((edgeId) => edgeHasSea(state, edgeId)
+    && state.players.reduce((count, player) => count + player.ships.filter((ship) => ship.edge === edgeId).length, 0) < 2);
 }
 
 export function legalBridges(state, playerId) {
@@ -1558,6 +1605,11 @@ function requireTurn(state, playerId) {
   return playerById(state, playerId);
 }
 
+function finishSetup(state) {
+  state.phase = "main"; state.turn = 0; state.round = 0; state.currentPlayer = state.players[0].id;
+  note(state, "Setup is complete. Roll to begin the game.", "system");
+}
+
 function placeSettlement(state, player, vertexId, setup) {
   if (!legalVertices(state, player.id, setup).includes(vertexId)) throw new Error("That settlement spot is not legal.");
   const setupHarbor = setup && isExplorersPirates(state) && state.setupIndex < state.players.length;
@@ -1570,7 +1622,12 @@ function placeSettlement(state, player, vertexId, setup) {
   if (kind === "city") player.pieces.cities++;
   else if (kind === "harbor") player.pieces.harbors++;
   else player.pieces.settlements++;
-  if (setupHarbor) placeExplorerStarterShip(state, player, vertexId);
+  if (setup) {
+    state.setupVerticesByPlayer ??= {};
+    state.setupVerticesByPlayer[player.id] ??= {};
+    if (setupHarbor) state.setupVerticesByPlayer[player.id].harborVertex = vertexId;
+    else if (isExplorersPirates(state)) state.setupVerticesByPlayer[player.id].settlementVertex = vertexId;
+  }
   if (isRivers(state) && state.board.riverVertices?.includes(vertexId)) addRiverCoins(state, player, 1);
   if (!setup && state.extensions.includes("seafarers")) {
     const islands = [...new Set(state.board.vertices[vertexId].tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.islandId && !tile.homeIsland).map((tile) => tile.islandId))];
@@ -1618,10 +1675,9 @@ function placeBridge(state, player, edgeId) {
   note(state, `${player.name} built a bridge and earned 3 gold.`, "build"); updateAwards(state);
 }
 
-function placeExplorerStarterShip(state, player, vertexId) {
-  const edgeId = state.board.vertices[vertexId]?.edges.find((id) => edgeHasSea(state, id)
-    && !state.players.some((entry) => entry.ships.some((ship) => ship.edge === id)));
-  if (edgeId === undefined) throw new Error("This harbor has no open sea route for its starting settler ship.");
+function placeExplorerStarterShip(state, player, vertexId, edgeId) {
+  if (!state.board.vertices[vertexId]?.edges.includes(edgeId) || !edgeHasSea(state, edgeId)
+    || state.players.reduce((count, entry) => count + entry.ships.filter((ship) => ship.edge === edgeId).length, 0) >= 2) throw new Error("Choose an open sea route beside your harbor settlement.");
   player.ships.push({ edge: edgeId, builtTurn: -1, movementLeft: 4, cargo: { settler: true, crews: 0, fish: 0, spices: 0 } });
   player.pieces.ships = player.ships.length;
   player.pieces.settlers = Math.max(0, player.pieces.settlers - 1);
@@ -1707,15 +1763,41 @@ export function reduceGame(state, action) {
     case "setup_settlement": {
       if (next.phase !== "setup_settlement" || next.currentPlayer !== playerId) throw new Error("It is not your setup placement.");
       placeSettlement(next, player, action.vertexId, true);
-      next.lastSetupVertex = action.vertexId; next.phase = "setup_road";
+      if (isExplorersPirates(next)) {
+        next.setupIndex++;
+        if (next.setupIndex >= next.setupOrder.length) finishSetup(next);
+        else {
+          next.currentPlayer = next.setupOrder[next.setupIndex];
+          next.phase = next.setupIndex < next.players.length * 2 ? "setup_settlement" : (next.setupIndex - next.players.length * 2) % 2 === 0 ? "setup_road" : "setup_ship";
+        }
+      } else {
+        next.lastSetupVertex = action.vertexId; next.phase = "setup_road";
+      }
       break;
     }
     case "setup_road": {
       if (next.phase !== "setup_road" || next.currentPlayer !== playerId) throw new Error("Choose a road beside your settlement.");
+      if (isExplorersPirates(next)) next.lastSetupVertex = next.setupVerticesByPlayer?.[playerId]?.settlementVertex;
       placeRoad(next, player, action.edgeId, true);
+      if (isExplorersPirates(next)) {
+        next.setupIndex++;
+        next.currentPlayer = next.setupOrder[next.setupIndex];
+        next.phase = "setup_ship";
+        break;
+      }
       next.setupIndex++;
-      if (next.setupIndex >= next.setupOrder.length) { next.phase = "main"; next.turn = 0; next.round = 0; next.currentPlayer = next.players[0].id; note(next, "Setup is complete. Roll to begin the game.", "system"); }
+      if (next.setupIndex >= next.setupOrder.length) finishSetup(next);
       else { next.currentPlayer = next.setupOrder[next.setupIndex]; next.phase = "setup_settlement"; }
+      break;
+    }
+    case "setup_ship": {
+      if (!isExplorersPirates(next) || next.phase !== "setup_ship" || next.currentPlayer !== playerId) throw new Error("Place your starting settler ship beside your harbor settlement.");
+      const harborVertex = next.setupVerticesByPlayer?.[playerId]?.harborVertex;
+      if (!legalExplorerStarterShipEdges(next, playerId).includes(action.edgeId)) throw new Error("Choose an open sea route beside your harbor settlement.");
+      placeExplorerStarterShip(next, player, harborVertex, action.edgeId);
+      next.setupIndex++;
+      if (next.setupIndex >= next.setupOrder.length) finishSetup(next);
+      else { next.currentPlayer = next.setupOrder[next.setupIndex]; next.phase = (next.setupIndex - next.players.length * 2) % 2 === 0 ? "setup_road" : "setup_ship"; }
       break;
     }
     case "build_knight": {

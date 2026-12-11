@@ -1,4 +1,4 @@
-import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261210f";
+import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261210h";
 import { legalWagonPlacements, wagonBonusPointsAtVertex } from "./scenarios/merchant-trains.js?v=20261210f";
 
 function cardTotal(player) { return [...RESOURCES, ...COMMODITIES].reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
@@ -493,6 +493,7 @@ export function chooseBotAction(state, playerId) {
     });
     const carrying = new Set(player.ships.filter((ship) => ship.cargo?.settler).map((ship) => ship.edge));
     const unseen = state.board.tiles.filter((tile) => tile.islandId && !tile.homeIsland && !(state.expansions.explorers_pirates?.revealedTiles ?? []).includes(tile.id));
+    const fishTargets = fishMission ? state.board.tiles.filter((tile) => tile.feature === "fish_shoal" && tile.fishHaul && expansion.revealedTiles.includes(tile.id)) : [];
     const councilDockPoints = legalExplorerCouncilDockEdges(state).map((edgeId) => { const edge = state.board.edges[edgeId]; return { x: (state.board.vertices[edge.a].x + state.board.vertices[edge.b].x) / 2, y: (state.board.vertices[edge.a].y + state.board.vertices[edge.b].y) / 2 }; });
     const candidates = moves.map((move) => {
       const edge = state.board.edges[move.toEdge];
@@ -508,17 +509,20 @@ export function chooseBotAction(state, playerId) {
       const targetDistance = carryingCrew && missionTargets.length ? Math.min(...missionTargets.map((tile) => Math.hypot(middleX - tile.x, middleY - tile.y))) : 0;
       const carryingCargo = (ship?.cargo?.fish ?? 0) > 0 || (ship?.cargo?.spices ?? 0) > 0;
       const councilDistance = carryingCargo && councilDockPoints.length ? Math.min(...councilDockPoints.map((dock) => Math.hypot(middleX - dock.x, middleY - dock.y))) : 0;
+      const seekingFish = Boolean(ship && fishTargets.length && epCargoFits(ship.cargo, "fish"));
+      const fishDistance = seekingFish ? Math.min(...fishTargets.map((tile) => Math.hypot(middleX - tile.x, middleY - tile.y))) : 0;
       const originEdge = state.board.edges[move.fromEdge];
       const originX = (state.board.vertices[originEdge.a].x + state.board.vertices[originEdge.b].x) / 2;
       const originY = (state.board.vertices[originEdge.a].y + state.board.vertices[originEdge.b].y) / 2;
       const currentDistance = unseen.length ? Math.min(...unseen.map((tile) => Math.hypot(originX - tile.x, originY - tile.y))) : 0;
       const currentTargetDistance = carryingCrew && missionTargets.length ? Math.min(...missionTargets.map((tile) => Math.hypot(originX - tile.x, originY - tile.y))) : 0;
       const currentCouncilDistance = carryingCargo && councilDockPoints.length ? Math.min(...councilDockPoints.map((dock) => Math.hypot(originX - dock.x, originY - dock.y))) : 0;
+      const currentFishDistance = seekingFish ? Math.min(...fishTargets.map((tile) => Math.hypot(originX - tile.x, originY - tile.y))) : 0;
       const carryingSettler = carrying.has(move.fromEdge);
       const exploring = unseen.length > 0 && distance < currentDistance;
-      const useful = reveals || exploring || (carryingCrew && targetDistance < currentTargetDistance) || (carryingCargo && councilDistance < currentCouncilDistance);
-      return { ...move, reveals, carrying: carryingSettler, carryingCrew, carryingCargo, useful, distance, targetDistance, councilDistance };
-    }).filter((move) => move.useful).sort((a, b) => Number(b.carryingCargo) - Number(a.carryingCargo) || (a.carryingCargo ? a.councilDistance - b.councilDistance : 0) || Number(b.carryingCrew) - Number(a.carryingCrew) || Number(b.carrying) - Number(a.carrying) || Number(b.reveals) - Number(a.reveals) || (a.carryingCrew ? a.targetDistance - b.targetDistance : a.distance - b.distance));
+      const useful = reveals || exploring || (carryingCrew && targetDistance < currentTargetDistance) || (carryingCargo && councilDistance < currentCouncilDistance) || (seekingFish && fishDistance < currentFishDistance);
+      return { ...move, reveals, carrying: carryingSettler, carryingCrew, carryingCargo, seekingFish, useful, distance, targetDistance, councilDistance, fishDistance };
+    }).filter((move) => move.useful).sort((a, b) => Number(b.carryingCargo) - Number(a.carryingCargo) || (a.carryingCargo ? a.councilDistance - b.councilDistance : 0) || Number(b.carryingCrew) - Number(a.carryingCrew) || Number(b.carrying) - Number(a.carrying) || Number(b.seekingFish) - Number(a.seekingFish) || (a.seekingFish ? a.fishDistance - b.fishDistance : 0) || Number(b.reveals) - Number(a.reveals) || (a.carryingCrew ? a.targetDistance - b.targetDistance : a.distance - b.distance));
     return candidates.length ? { type: "move_ship", playerId, fromEdge: candidates[0].fromEdge, toEdge: candidates[0].toEdge } : { type: "finish_movement", playerId };
   }
 
@@ -535,8 +539,13 @@ export function chooseBotAction(state, playerId) {
     return pick ? { type: "setup_settlement", playerId, vertexId: pick.vertexId } : null;
   }
   if (state.phase === "setup_road" && state.currentPlayer === playerId) {
-    const roads = legalRoads(state, playerId, state.lastSetupVertex);
+    const setupVertex = state.extensions.includes("explorers_pirates") ? state.setupVerticesByPlayer?.[playerId]?.settlementVertex : state.lastSetupVertex;
+    const roads = legalRoads(state, playerId, setupVertex);
     return roads.length ? { type: "setup_road", playerId, edgeId: roads[Math.floor(Math.random() * roads.length)] } : null;
+  }
+  if (state.phase === "setup_ship" && state.currentPlayer === playerId) {
+    const edges = legalExplorerStarterShipEdges(state, playerId);
+    return edges.length ? { type: "setup_ship", playerId, edgeId: edges[Math.floor(Math.random() * edges.length)] } : null;
   }
   if (state.phase === "discard" && state.pendingDiscards.some((entry) => entry.playerId === playerId)) {
     let discard = state.pendingDiscards.find((entry) => entry.playerId === playerId).count;
