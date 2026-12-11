@@ -299,6 +299,49 @@ function makeSeafarersMap(tiles, name, { portKinds = ["3:1", "3:1", "3:1", "wood
 
 export function createSeafarersMap({ scenario = "heading_new_shores" } = {}) {
   const all = coordsForMap("hex", 4);
+  if (scenario === "new_world") {
+    const distance = (a, b = { q: 0, r: 0 }) => Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r), Math.abs(a.q + a.r - b.q - b.r));
+    const mainIsland = all.filter((coord) => distance(coord) <= 2).map((coord) => ({ ...coord, islandId: "world-main", homeIsland: false }));
+    const eastIsland = Array.from({ length: 5 }, (_, index) => ({ q: 4, r: index - 4, islandId: "world-east", homeIsland: false }));
+    const westIsland = Array.from({ length: 5 }, (_, index) => ({ q: -4, r: index, islandId: "world-west", homeIsland: false }));
+    const northIsland = [{ q: 0, r: -4, islandId: "world-north", homeIsland: false }];
+    const landCoords = [...mainIsland, ...eastIsland, ...westIsland, ...northIsland];
+    const terrainPool = shuffle(["hills", "hills", "hills", "hills", "hills", "forest", "forest", "forest", "forest", "forest", "pasture", "pasture", "pasture", "pasture", "pasture", "fields", "fields", "fields", "fields", "fields", "mountains", "mountains", "mountains", "mountains", "mountains", "gold_fields", "gold_fields", "desert", "desert", "desert"]);
+    const numberPool = [2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 11, 12];
+    let assignedNumbers = shuffle(numberPool);
+    for (let attempt = 0; attempt < 500; attempt++) {
+      const candidate = shuffle(numberPool);
+      const redAdjacent = landCoords.some((coord, index) => [6, 8].includes(candidate[index]) && landCoords.some((other, otherIndex) => otherIndex !== index && distance(coord, other) === 1 && [6, 8].includes(candidate[otherIndex])));
+      if (!redAdjacent) { assignedNumbers = candidate; break; }
+    }
+    const terrains = shuffle(terrainPool);
+    let numberIndex = 0;
+    const landTiles = landCoords.map((coord, index) => ({ ...coord, terrain: terrains[index], number: terrains[index] === "desert" ? null : assignedNumbers[numberIndex++] }));
+    const occupied = new Set(landCoords.map((coord) => coord.q + ":" + coord.r));
+    const seaCoords = shuffle(all.filter((coord) => !occupied.has(coord.q + ":" + coord.r))).slice(0, 19);
+    const tiles = [...landTiles, ...seaCoords.map((coord) => ({ ...coord, terrain: "sea", number: null, islandId: null, homeIsland: false }))];
+    const draft = createBoard({ customMap: { tiles } });
+    const coast = draft.edges.filter((edge) => {
+      const adjacent = edge.tiles.map((tileId) => draft.tiles[tileId].terrain);
+      return adjacent.some((terrain) => terrain !== "sea") && (edge.tiles.length === 1 || adjacent.includes("sea"));
+    });
+    const kinds = shuffle(["3:1", "3:1", "3:1", "3:1", "wood", "brick", "sheep", "wheat", "ore"]);
+    const selectedPorts = [];
+    for (const edge of shuffle(coast)) {
+      const spaced = selectedPorts.every((port) => {
+        const other = draft.edges[port.edge];
+        return edge.a !== other.a && edge.a !== other.b && edge.b !== other.a && edge.b !== other.b;
+      });
+      if (!spaced) continue;
+      const kind = kinds[selectedPorts.length];
+      selectedPorts.push({ edge: edge.id, ratio: kind === "3:1" ? 3 : 2, resource: kind === "3:1" ? null : kind });
+      if (selectedPorts.length === kinds.length) break;
+    }
+    draft.ports = selectedPorts;
+    draft.robber = draft.tiles.find((tile) => tile.terrain === "desert")?.id ?? null;
+    draft.pirate = draft.tiles.find((tile) => tile.terrain === "sea")?.id ?? null;
+    return { ...mapForSharing(draft), name: "New World · generated", shape: "islands", size: 4 };
+  }
   if (scenario === "four_islands") {
     const central = all.filter((coord) => Math.max(Math.abs(coord.q), Math.abs(coord.r), Math.abs(coord.q + coord.r)) <= 1);
     central.push({ q: 0, r: -2 });
@@ -420,7 +463,7 @@ export function createSeafarersMap({ scenario = "heading_new_shores" } = {}) {
   draft.robber = draft.tiles.find((tile) => tile.number === 12)?.id ?? 0;
   draft.pirate = draft.tiles.find((tile) => tile.terrain === "sea")?.id ?? null;
   const map = mapForSharing(draft);
-  return { ...map, name: "Heading for New Shores", shape: "islands", size: 4 };
+  return { ...map, name: scenario === "new_world" ? "New World · generated" : "Heading for New Shores", shape: "islands", size: 4 };
 }
 
 export function createExplorersPiratesMap({ mission = "land_ho", playerCount = 4 } = {}) {

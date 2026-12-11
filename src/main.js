@@ -1,9 +1,9 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261210j";
-import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210h";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261210k";
+import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210i";
 import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261210f";
 import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261210j";
-import { chooseBotAction } from "./engine/bots.js?v=20261210j";
-import { runBotSimulation } from "./engine/simulation.js?v=20261210j";
+import { chooseBotAction } from "./engine/bots.js?v=20261210k";
+import { runBotSimulation } from "./engine/simulation.js?v=20261210k";
 import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210f";
 import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210f";
 
@@ -142,7 +142,7 @@ function defaultTargetFor(extensions = selectedExtensions, scenario = lobbySetti
   if (extensions.has("traders_barbarians") && scenario === "merchant_trains") return 12;
   if (extensions.has("traders_barbarians") && ["caravans", "barbarian_attack"].includes(scenario)) return 12;
   if (extensions.has("seafarers") && extensions.has("cities_knights")) return 16;
-  if (extensions.has("seafarers")) return ({ heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14 })[seafarersScenario] ?? 14;
+  if (extensions.has("seafarers")) return ({ heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14, new_world: 12 })[seafarersScenario] ?? 14;
   if (extensions.has("cities_knights")) return 13;
   return 10;
 }
@@ -152,13 +152,13 @@ function gameModeLabel() {
   if (scenario) names.push(TB_SCENARIOS.find(([id]) => id === scenario)?.[1] ?? scenario);
   const mission = gameState?.expansions?.explorers_pirates?.mission;
   if (mission) names.push(({ land_ho: "Land Ho!", pirate_lairs: "Pirate Lairs", fish_for_catan: "Fish for Catan", spices_for_catan: "Spices for Catan", explorers_pirates: "Explorers & Pirates" })[mission] ?? mission);
-  if (gameState?.extensions?.includes("seafarers")) names.push(({ heading_new_shores: "Heading for New Shores", four_islands: "The Four Islands", fog_islands: "The Fog Islands", through_desert: "Through the Desert" })[gameState.settings.seafarersScenario] ?? "Heading for New Shores");
+  if (gameState?.extensions?.includes("seafarers")) names.push(({ heading_new_shores: "Heading for New Shores", four_islands: "The Four Islands", fog_islands: "The Fog Islands", through_desert: "Through the Desert", new_world: "New World" })[gameState.settings.seafarersScenario] ?? "Heading for New Shores");
   return names.join(" · ") || "CORE GAME";
 }
 function selectedModeSummary() {
   const names = EXTENSION_GROUPS.filter((group) => selectedExtensions.has(group.id)).map((group) => group.title);
   if (selectedExtensions.has("explorers_pirates")) names.push(({ land_ho: "Land Ho!", pirate_lairs: "Pirate Lairs", fish_for_catan: "Fish for Catan", spices_for_catan: "Spices for Catan", explorers_pirates: "Combined E&P house variant" })[lobbySettings.epMission] ?? "Land Ho!");
-  if (selectedExtensions.has("seafarers")) names.push(({ heading_new_shores: "Heading for New Shores", four_islands: "The Four Islands", fog_islands: "The Fog Islands", through_desert: "Through the Desert" })[lobbySettings.seafarersScenario] ?? "Heading for New Shores");
+  if (selectedExtensions.has("seafarers")) names.push(({ heading_new_shores: "Heading for New Shores", four_islands: "The Four Islands", fog_islands: "The Fog Islands", through_desert: "Through the Desert", new_world: "New World" })[lobbySettings.seafarersScenario] ?? "Heading for New Shores");
   return names.length ? names.join(" · ") : "Core game";
 }
 function moduleCard(group) {
@@ -196,14 +196,15 @@ function tbScenarioSelector() {
 
 function seafarersScenarioSelector() {
   if (!selectedExtensions.has("seafarers")) return "";
-  const scenarios = [["heading_new_shores", "1 · Heading for New Shores"], ["four_islands", "2 · The Four Islands"], ["fog_islands", "3 · The Fog Islands"], ["through_desert", "4 · Through the Desert"]];
+  const scenarios = [["heading_new_shores", "1 · Heading for New Shores"], ["four_islands", "2 · The Four Islands"], ["fog_islands", "3 · The Fog Islands"], ["through_desert", "4 · Through the Desert"], ["new_world", "New World · variable setup"]];
   const notes = {
     heading_new_shores: "Sail to the remote island; its first settlement earns 2 discovery points. Generated map adaptation.",
     four_islands: "Choose one or two starting islands as home; the first settlement on each other island earns 2 points. Generated map adaptation.",
     fog_islands: "Routes reveal face-down terrain and number tiles; discovering land grants one resource. Generated map adaptation.",
     through_desert: "Start on the main island; the desert separates unexplored regions, each worth a first-settlement bonus. Generated map adaptation.",
+    new_world: "Choose one or two starting islands as home; your first settlement on each other island earns 1 point. Generated variable-map adaptation.",
   };
-  return `<label class="setting module-scenario-setting"><span>Seafarers scenario</span><select data-setting="seafarersScenario">${scenarios.map(([id, name]) => `<option value="${id}" ${lobbySettings.seafarersScenario === id ? "selected" : ""}>${name} · playable</option>`).join("")}</select><small>${notes[lobbySettings.seafarersScenario]} The four advanced Seafarers scenarios remain in the rulebook but are not implemented yet.</small></label>`;
+  return `<label class="setting module-scenario-setting"><span>Seafarers scenario</span><select data-setting="seafarersScenario">${scenarios.map(([id, name]) => `<option value="${id}" ${lobbySettings.seafarersScenario === id ? "selected" : ""}>${name} · playable</option>`).join("")}</select><small>${notes[lobbySettings.seafarersScenario]} Scenarios 5–8 remain in the rulebook but are not playable yet.</small></label>`;
 }
 
 function epMissionSelector() {
