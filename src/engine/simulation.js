@@ -1,10 +1,10 @@
-import { createGame, reduceGame } from "./game.js?v=20261210h";
-import { chooseBotAction } from "./bots.js?v=20261210h";
+import { createGame, reduceGame } from "./game.js?v=20261210j";
+import { chooseBotAction } from "./bots.js?v=20261210j";
 
-export async function runBotSimulation({ games = 3, players = 4, difficulty = "normal", target = null, extensions = ["core"], customMap = null, tbScenario = "fishermen", epMission = "land_ho", onProgress = () => {} } = {}) {
+export async function runBotSimulation({ games = 3, players = 4, difficulty = "normal", target = null, extensions = ["core"], customMap = null, tbScenario = "fishermen", epMission = "land_ho", seafarersScenario = "heading_new_shores", onProgress = () => {} } = {}) {
   const results = { games: [], wins: Array.from({ length: players }, (_, id) => ({ id, name: `Bot ${id + 1}`, wins: 0, points: 0 })), capped: 0, stalled: 0 };
   for (let gameIndex = 0; gameIndex < games; gameIndex++) {
-    let state = createGame({ names: Array.from({ length: players }, (_, id) => `Bot ${id + 1}`), botCount: 0, settings: { ...(target ? { target } : {}), botDifficulty: difficulty, setupVariant: "quick", tbScenario, epMission }, extensions, customMap, tbScenario });
+    let state = createGame({ names: Array.from({ length: players }, (_, id) => `Bot ${id + 1}`), botCount: 0, settings: { ...(target ? { target } : {}), botDifficulty: difficulty, setupVariant: "quick", tbScenario, epMission, seafarersScenario }, extensions, customMap, tbScenario });
     state.players.forEach((player) => { player.bot = true; player.difficulty = difficulty; });
     let actions = 0;
     const maxActions = 5000;

@@ -131,6 +131,9 @@ export function createBoard({ customMap, playerCount = 4 } = {}) {
       if (TERRAIN.includes(custom.terrain)) target.terrain = custom.terrain;
       target.islandId = custom.islandId ?? null;
       target.homeIsland = Boolean(custom.homeIsland);
+      target.fogHidden = Boolean(custom.fogHidden);
+      target.fogTerrain = custom.fogTerrain ?? null;
+      target.fogNumber = Number.isInteger(custom.fogNumber) ? custom.fogNumber : null;
       target.feature = custom.feature ?? null;
       target.missionDie = Number.isInteger(custom.missionDie) ? custom.missionDie : null;
       target.missionAbility = custom.missionAbility ?? null;
@@ -239,7 +242,7 @@ export function hydrateBoard(saved) {
 }
 
 export function mapForSharing(board) {
-  return { version: 2, tiles: board.tiles.map(({ q, r, terrain, number, islandId, homeIsland, feature, missionDie, missionAbility, councilDockIndexes }) => ({ q, r, terrain, number, ...(islandId ? { islandId } : {}), ...(homeIsland ? { homeIsland } : {}), ...(feature ? { feature } : {}), ...(Number.isInteger(missionDie) ? { missionDie } : {}), ...(missionAbility ? { missionAbility } : {}), ...(councilDockIndexes?.length ? { councilDockIndexes } : {}) })), ports: board.ports.map((port) => { const edge = board.edges[port.edge]; const a = board.vertices[edge.a]; const b = board.vertices[edge.b]; return { edge: port.edge, at: { x: (a.x + b.x) / 2 - board.offset, y: (a.y + b.y) / 2 - board.offset }, ratio: port.ratio, resource: port.resource }; }), ...(Number.isInteger(board.robber) ? { robber: board.robber } : {}), ...(Number.isInteger(board.pirate) ? { pirate: board.pirate } : {}) };
+  return { version: 2, tiles: board.tiles.map(({ q, r, terrain, number, islandId, homeIsland, feature, missionDie, missionAbility, councilDockIndexes, fogHidden, fogTerrain, fogNumber }) => ({ q, r, terrain, number, ...(islandId ? { islandId } : {}), ...(homeIsland ? { homeIsland } : {}), ...(feature ? { feature } : {}), ...(Number.isInteger(missionDie) ? { missionDie } : {}), ...(missionAbility ? { missionAbility } : {}), ...(councilDockIndexes?.length ? { councilDockIndexes } : {}), ...(fogHidden ? { fogHidden, fogTerrain, fogNumber } : {}) })), ports: board.ports.map((port) => { const edge = board.edges[port.edge]; const a = board.vertices[edge.a]; const b = board.vertices[edge.b]; return { edge: port.edge, at: { x: (a.x + b.x) / 2 - board.offset, y: (a.y + b.y) / 2 - board.offset }, ratio: port.ratio, resource: port.resource }; }), ...(Number.isInteger(board.robber) ? { robber: board.robber } : {}), ...(Number.isInteger(board.pirate) ? { pirate: board.pirate } : {}) };
 }
 
 export function checkMapBalance(board) {
@@ -277,8 +280,101 @@ export function newEditorBoard({ shape = "hex", size = 2 } = {}) {
   return { ...mapForSharing(board), shape, size };
 }
 
-export function createSeafarersMap() {
+function makeSeafarersMap(tiles, name, { portKinds = ["3:1", "3:1", "3:1", "wood", "brick", "sheep", "wheat", "ore"], portCount = 8 } = {}) {
+  const draft = createBoard({ customMap: { tiles } });
+  const coast = draft.edges.filter((edge) => {
+    const adjacent = edge.tiles.map((tileId) => draft.tiles[tileId].terrain);
+    return adjacent.some((terrain) => terrain !== "sea") && (edge.tiles.length === 1 || adjacent.includes("sea"));
+  });
+  const shuffledPorts = shuffle(portKinds);
+  draft.ports = Array.from({ length: Math.min(portCount, coast.length) }, (_, index) => {
+    const edge = coast[Math.floor((index * coast.length) / Math.min(portCount, coast.length))];
+    const resource = shuffledPorts[index % shuffledPorts.length];
+    return { edge: edge.id, ratio: resource === "3:1" ? 3 : 2, resource: resource === "3:1" ? null : resource };
+  });
+  draft.robber = draft.tiles.find((tile) => tile.terrain === "desert")?.id ?? draft.tiles.find((tile) => tile.number === 12 && tile.terrain !== "sea")?.id ?? null;
+  draft.pirate = draft.tiles.find((tile) => tile.terrain === "sea")?.id ?? null;
+  return { ...mapForSharing(draft), name, shape: "islands", size: 4 };
+}
+
+export function createSeafarersMap({ scenario = "heading_new_shores" } = {}) {
   const all = coordsForMap("hex", 4);
+  if (scenario === "four_islands") {
+    const central = all.filter((coord) => Math.max(Math.abs(coord.q), Math.abs(coord.r), Math.abs(coord.q + coord.r)) <= 1);
+    central.push({ q: 0, r: -2 });
+    const east = Array.from({ length: 4 }, (_, index) => ({ q: 4, r: index - 4 }));
+    const west = Array.from({ length: 4 }, (_, index) => ({ q: -4, r: index }));
+    const south = Array.from({ length: 4 }, (_, index) => ({ q: index - 3, r: 4 }));
+    const groups = [central, east, west, south];
+    const landCoords = groups.flatMap((group, index) => group.map((coord) => ({ ...coord, islandId: `island-${index + 1}`, homeIsland: false })));
+    const landTypes = shuffle(["forest", "hills", "pasture", "fields", "mountains"].flatMap((terrain) => Array(4).fill(terrain)));
+    const numberPool = [2, 3, 3, 4, 4, 5, 5, 5, 6, 6, 8, 8, 9, 9, 9, 10, 10, 11, 11, 12];
+    let assignedNumbers = shuffle(numberPool);
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const candidate = shuffle(numberPool);
+      if (landCoords.every((_, index) => !(["forest", "pasture"].includes(landTypes[index]) && [2, 3, 11, 12].includes(candidate[index])))) { assignedNumbers = candidate; break; }
+    }
+    landCoords.forEach((coord, index) => { coord.terrain = landTypes[index]; coord.number = assignedNumbers[index]; });
+    const occupied = new Set(landCoords.map(({ q, r }) => `${q}:${r}`));
+    const sea = all.filter((coord) => !occupied.has(`${coord.q}:${coord.r}`) && Math.max(Math.abs(coord.q), Math.abs(coord.r), Math.abs(coord.q + coord.r)) === 3)
+      .sort((a, b) => Math.atan2(a.r + a.q / 2, a.q * 1.5) - Math.atan2(b.r + b.q / 2, b.q * 1.5)).slice(0, 15);
+    return makeSeafarersMap([...landCoords, ...sea.map((coord) => ({ ...coord, terrain: "sea", number: null }))], "The Four Islands", { portKinds: ["3:1", "3:1", "3:1", "3:1", "wood", "brick", "sheep", "wheat", "ore"], portCount: 9 });
+  }
+  if (scenario === "through_desert") {
+    const home = all.filter((coord) => Math.max(Math.abs(coord.q), Math.abs(coord.r), Math.abs(coord.q + coord.r)) <= 2);
+    const strip = home.filter((coord) => coord.q === 0);
+    const main = home.filter((coord) => coord.q !== 0);
+    const east = Array.from({ length: 3 }, (_, index) => ({ q: 4, r: index - 4 }));
+    const west = Array.from({ length: 3 }, (_, index) => ({ q: -4, r: index + 2 }));
+    const landCoords = [
+      ...main.map((coord) => ({ ...coord, islandId: "main-island", homeIsland: true })),
+      ...strip.map((coord) => ({ ...coord, islandId: "desert-strip", homeIsland: false })),
+      ...east.map((coord) => ({ ...coord, islandId: "east-island", homeIsland: false })),
+      ...west.map((coord) => ({ ...coord, islandId: "west-island", homeIsland: false })),
+    ];
+    const resources = shuffle(["forest", "forest", "forest", "forest", "forest", "hills", "hills", "hills", "pasture", "pasture", "pasture", "pasture", "fields", "fields", "fields", "fields", "mountains", "mountains", "mountains", "mountains", "gold_fields", "gold_fields"]);
+    let resourceIndex = 0;
+    landCoords.forEach((coord) => {
+      coord.terrain = coord.islandId === "desert-strip" && [-1, 0, 1].includes(coord.r) ? "desert" : resources[resourceIndex++ % resources.length];
+    });
+    const numbers = shuffle([2, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 8, 8, 8, 9, 9, 9, 10, 10, 11, 12]);
+    let numberIndex = 0;
+    const numbered = landCoords.filter((coord) => coord.terrain !== "desert");
+    for (const coord of numbered) coord.number = numbers[numberIndex++];
+    for (const coord of numbered.filter((tile) => tile.terrain === "gold_fields" && [6, 8].includes(tile.number))) {
+      const swap = numbered.find((tile) => tile.terrain !== "gold_fields" && ![6, 8].includes(tile.number));
+      if (swap) [coord.number, swap.number] = [swap.number, coord.number];
+    }
+    const occupied = new Set(landCoords.map(({ q, r }) => `${q}:${r}`));
+    const sea = all.filter((coord) => !occupied.has(`${coord.q}:${coord.r}`) && Math.max(Math.abs(coord.q), Math.abs(coord.r), Math.abs(coord.q + coord.r)) === 3)
+      .sort((a, b) => Math.atan2(a.r + a.q / 2, a.q * 1.5) - Math.atan2(b.r + b.q / 2, b.q * 1.5)).slice(0, 10);
+    return makeSeafarersMap([...landCoords, ...sea.map((coord) => ({ ...coord, terrain: "sea", number: null }))], "Through the Desert");
+  }
+  if (scenario === "fog_islands") {
+    const distance = ({ q, r }) => Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
+    const sorted = [...all].sort((a, b) => distance(a) - distance(b) || Math.atan2(a.r + a.q / 2, a.q * 1.5) - Math.atan2(b.r + b.q / 2, b.q * 1.5));
+    const coords = sorted.slice(0, 42);
+    const homeCoords = sorted.filter((coord) => distance(coord) <= 2).slice(0, 14);
+    const homeKeys = new Set(homeCoords.map(({ q, r }) => `${q}:${r}`));
+    const unknownCoords = coords.filter((coord) => !homeKeys.has(`${coord.q}:${coord.r}`)).slice(0, 12);
+    const hiddenTypes = shuffle(["sea", "sea", "gold_fields", "gold_fields", "hills", "hills", "forest", "pasture", "fields", "fields", "mountains", "mountains"]);
+    const hiddenNumbers = shuffle([3, 3, 4, 5, 6, 8, 9, 10, 11, 12]);
+    const hiddenKeys = new Set(unknownCoords.map(({ q, r }) => `${q}:${r}`));
+    const visibleLandTypes = shuffle(["forest", "forest", "forest", "forest", "pasture", "pasture", "pasture", "pasture", "hills", "hills", "fields", "fields", "mountains", "mountains"]);
+    const visibleNumbers = shuffle([3, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 11, 11, 12]);
+    let visibleIndex = 0; let hiddenIndex = 0; let hiddenNumberIndex = 0;
+    const tiles = coords.map((coord) => {
+      const key = `${coord.q}:${coord.r}`;
+      if (homeKeys.has(key)) return { ...coord, islandId: "home", homeIsland: true, terrain: visibleLandTypes[visibleIndex], number: visibleNumbers[visibleIndex++] };
+      if (hiddenKeys.has(key)) {
+        const fogTerrain = hiddenTypes[hiddenIndex++];
+        const fogNumber = fogTerrain === "sea" ? null : hiddenNumbers[hiddenNumberIndex++];
+        return { ...coord, terrain: "sea", number: null, fogHidden: true, fogTerrain, fogNumber, islandId: null, homeIsland: false };
+      }
+      return { ...coord, terrain: "sea", number: null, islandId: null, homeIsland: false };
+    });
+    return makeSeafarersMap(tiles, "The Fog Islands", { portCount: 8 });
+  }
   const distance = ({ q, r }) => Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
   const home = all.filter((coord) => distance(coord) <= 2);
   const ring = all.filter((coord) => distance(coord) === 3).sort((a, b) => {

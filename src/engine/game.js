@@ -1,4 +1,4 @@
-import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, shuffle } from "./board.js?v=20261210f";
+import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, shuffle } from "./board.js?v=20261210h";
 import { createRuleSet } from "./rules.js?v=20261210f";
 import { initializeMerchantTrains, isMerchantTrains, legalWagonPlacements, wagonBonusPointsAtVertex, wagonOnRoadCount } from "./scenarios/merchant-trains.js?v=20261210f";
 
@@ -562,9 +562,12 @@ function drawFishToken(state, player) {
 export function createGame({ names = ["You"], botCount = 3, settings = {}, extensions = ["core"], customMap = null, teams = false, tbScenario } = {}) {
   const rngState = Math.floor(Math.random() * 0x100000000) >>> 0;
   const scenario = tbScenario ?? settings.tbScenario ?? "fishermen";
+  const seafarersScenario = settings.seafarersScenario ?? "heading_new_shores";
   const epMissionOption = settings.epMission ?? "land_ho";
-  const defaultTarget = extensions.includes("explorers_pirates") ? epMissionOption === "land_ho" ? 8 : epMissionOption === "pirate_lairs" ? 12 : epMissionOption === "explorers_pirates" ? 17 : 15 : extensions.includes("traders_barbarians") && ["caravans", "barbarian_attack", "merchant_trains"].includes(scenario) ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : 14) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
-  const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? defaultTarget, tbScenario: scenario, epMission: epMissionOption };
+  const seafarersTargets = { heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14 };
+  if (extensions.includes("seafarers") && !Object.hasOwn(seafarersTargets, seafarersScenario)) throw new Error("Choose one of the four implemented Seafarers scenarios.");
+  const defaultTarget = extensions.includes("explorers_pirates") ? epMissionOption === "land_ho" ? 8 : epMissionOption === "pirate_lairs" ? 12 : epMissionOption === "explorers_pirates" ? 17 : 15 : extensions.includes("traders_barbarians") && ["caravans", "barbarian_attack", "merchant_trains"].includes(scenario) ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : seafarersTargets[seafarersScenario]) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
+  const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? defaultTarget, tbScenario: scenario, epMission: epMissionOption, seafarersScenario };
   if (extensions.includes("traders_barbarians") && !["fishermen", "rivers", "caravans", "barbarian_attack", "merchant_trains"].includes(options.tbScenario)) throw new Error("That Traders & Barbarians scenario is documented but is not playable yet.");
   if (extensions.includes("traders_barbarians") && options.tbScenario === "barbarian_attack" && (extensions.includes("cities_knights") || extensions.includes("seafarers"))) throw new Error("Barbarian Attack with Cities & Knights or Seafarers needs official combination rules that this version has not implemented yet. Start Barbarian Attack on its own or remove that expansion.");
   if (extensions.includes("traders_barbarians") && options.tbScenario === "merchant_trains" && (extensions.includes("cities_knights") || extensions.includes("seafarers"))) throw new Error("Merchant Trains combinations need additional wagon and ship or Cities & Knights rules that this version has not implemented yet. Start Merchant Trains on its own or remove that expansion.");
@@ -580,7 +583,7 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
     : extensions.includes("explorers_pirates")
     ? (options.epMission === "land_ho" && customMap?.tiles?.some((tile) => tile.terrain === "sea") && customMap.tiles.some((tile) => tile.homeIsland) && customMap.tiles.some((tile) => tile.islandId && !tile.homeIsland) ? customMap : createExplorersPiratesMap({ mission: options.epMission, playerCount: players.length }))
     : extensions.includes("seafarers")
-      ? (customMap?.tiles?.some((tile) => tile.terrain === "sea") ? customMap : createSeafarersMap())
+      ? (customMap?.tiles?.some((tile) => tile.terrain === "sea") ? customMap : createSeafarersMap({ scenario: seafarersScenario }))
     : customMap;
   const board = extensions.includes("traders_barbarians") && scenario === "barbarian_attack" ? createBarbarianAttackMap() : createBoard({ customMap: gameMap, playerCount: players.length });
   const setupOrder = extensions.includes("explorers_pirates")
@@ -689,7 +692,8 @@ export function legalVertices(state, playerId, setup = false) {
     const landTiles = vertex.tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.terrain !== "sea");
     if (!landTiles.length || landTiles.some((tile) => isBarbarianAttack(state) && tile.conquered) || landTiles.some((tile) => blockedByUncapturedLair(state, tile.id) || (!setup && blockedByUnvisitedSpice(state, playerId, tile.id)))) return false;
     if (isExplorersPirates(state) && !setup && landTiles.some((tile) => tile.islandId && !tile.homeIsland && !(state.expansions.explorers_pirates?.revealedTiles ?? []).includes(tile.id))) return false;
-    if (setup && (state.extensions.includes("seafarers") || isExplorersPirates(state)) && !landTiles.some((tile) => tile.homeIsland)) return false;
+    const anySeafarersHome = state.settings.seafarersScenario === "four_islands" || state.settings.seafarersScenario === "fog_islands";
+    if (setup && (state.extensions.includes("seafarers") || isExplorersPirates(state)) && !landTiles.some((tile) => tile.homeIsland || (state.extensions.includes("seafarers") && anySeafarersHome))) return false;
     if (setup && isExplorersPirates(state) && state.setupIndex < state.players.length
       && !vertex.edges.some((edgeId) => state.board.edges[edgeId].tiles.some((tileId) => state.board.tiles[tileId].terrain === "sea"))) return false;
     if (structureAt(state, vertex.id) || state.players.some((entry) => (entry.knights ?? []).some((knight) => knight.vertex === vertex.id))) return false;
@@ -1627,10 +1631,18 @@ function placeSettlement(state, player, vertexId, setup) {
     state.setupVerticesByPlayer[player.id] ??= {};
     if (setupHarbor) state.setupVerticesByPlayer[player.id].harborVertex = vertexId;
     else if (isExplorersPirates(state)) state.setupVerticesByPlayer[player.id].settlementVertex = vertexId;
+    if (state.extensions.includes("seafarers")) {
+      player.discoveredIslands ??= [];
+      for (const islandId of new Set(state.board.vertices[vertexId].tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.terrain !== "sea" && tile.islandId).map((tile) => tile.islandId))) {
+        if (!player.discoveredIslands.includes(islandId)) player.discoveredIslands.push(islandId);
+      }
+    }
   }
   if (isRivers(state) && state.board.riverVertices?.includes(vertexId)) addRiverCoins(state, player, 1);
-  if (!setup && state.extensions.includes("seafarers")) {
-    const islands = [...new Set(state.board.vertices[vertexId].tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.islandId && !tile.homeIsland).map((tile) => tile.islandId))];
+  const discoveryScoring = ["heading_new_shores", "four_islands", "through_desert"].includes(state.settings.seafarersScenario);
+  if (!setup && state.extensions.includes("seafarers") && discoveryScoring) {
+    player.discoveredIslands ??= [];
+    const islands = [...new Set(state.board.vertices[vertexId].tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.terrain !== "sea" && tile.islandId).map((tile) => tile.islandId))];
     for (const islandId of islands) if (!player.discoveredIslands.includes(islandId)) {
       player.discoveredIslands.push(islandId); player.scenarioVP = (player.scenarioVP ?? 0) + 2;
       note(state, `${player.name} founded a settlement on ${islandId} for 2 discovery points.`, "build");
@@ -1652,6 +1664,43 @@ function placeSettlement(state, player, vertexId, setup) {
   if (!setup && isBarbarianAttack(state)) runCoastalBarbarianAttack(state);
 }
 
+function discoverSeafarersFogAtEdge(state, player, edgeId) {
+  if (state.settings.seafarersScenario !== "fog_islands") return;
+  const tile = (state.board.edges[edgeId]?.tiles ?? []).map((tileId) => state.board.tiles[tileId]).find((candidate) => candidate?.fogHidden);
+  if (!tile) return;
+  const terrain = tile.fogTerrain;
+  tile.terrain = terrain;
+  tile.number = terrain === "sea" ? null : tile.fogNumber;
+  tile.fogHidden = false;
+  tile.fogRevealed = true;
+  delete tile.fogTerrain;
+  delete tile.fogNumber;
+  if (terrain !== "sea") {
+    const joinedIslands = [...new Set(tile.edges.flatMap((adjacentEdgeId) => state.board.edges[adjacentEdgeId].tiles)
+      .filter((tileId) => tileId !== tile.id)
+      .map((tileId) => state.board.tiles[tileId])
+      .filter((other) => other.terrain !== "sea" && other.islandId)
+      .map((other) => other.islandId))];
+    const islandId = joinedIslands.includes("home") ? "home" : joinedIslands[0] ?? `fog-island-${tile.id}`;
+    tile.islandId = islandId;
+    tile.homeIsland = islandId === "home";
+    for (const mergedId of joinedIslands.slice(1)) {
+      for (const other of state.board.tiles) if (other.islandId === mergedId) { other.islandId = islandId; other.homeIsland = islandId === "home"; }
+      for (const entry of state.players) {
+        if (entry.discoveredIslands?.includes(mergedId) && !entry.discoveredIslands.includes(islandId)) entry.discoveredIslands.push(islandId);
+        entry.discoveredIslands = (entry.discoveredIslands ?? []).filter((found) => found !== mergedId);
+      }
+    }
+    const resourceOptions = terrain === "gold_fields" ? RESOURCES.filter((resource) => state.bank[resource] > 0) : [RESOURCE_FOR_TERRAIN[terrain]].filter((resource) => resource && state.bank[resource] > 0);
+    if (resourceOptions.length) {
+      const resource = resourceOptions[randomIndex(state, resourceOptions.length)];
+      player.resources[resource]++;
+      state.bank[resource]--;
+      note(state, `${player.name} explored a ${terrain.replaceAll("_", " ")} tile and gained 1 ${RESOURCE_LABELS[resource]}.`, "build");
+    } else note(state, `${player.name} explored a ${terrain.replaceAll("_", " ")} tile; the resource bank is empty.`, "system");
+  } else note(state, `${player.name} explored a sea hex.`, "system");
+}
+
 function placeRoad(state, player, edgeId, setup) {
   const settlement = setup ? state.lastSetupVertex : null;
   if (!legalRoads(state, player.id, settlement).includes(edgeId)) throw new Error("That road does not connect to your network.");
@@ -1663,6 +1712,7 @@ function placeRoad(state, player, edgeId, setup) {
   player.roads.push(edgeId); player.pieces.roads++;
   if (isRivers(state) && state.board.riverEdges?.includes(edgeId)) addRiverCoins(state, player, 1);
   if (state.freeRoads > 0) state.freeRoads--;
+  discoverSeafarersFogAtEdge(state, player, edgeId);
   note(state, `${player.name} built a road.`, "build"); updateAwards(state);
 }
 
@@ -1702,6 +1752,7 @@ function placeShip(state, player, edgeId, replaceEdgeId = null) {
   player.ships.push({ edge: edgeId, builtTurn: state.turn, movementLeft: isExplorersPirates(state) ? 4 : undefined, cargo: isExplorersPirates(state) ? { settler: false, crews: 0, fish: 0, spices: 0 } : undefined });
   player.pieces.ships = player.ships.length;
   if (state.freeRoads > 0) state.freeRoads--;
+  discoverSeafarersFogAtEdge(state, player, edgeId);
   note(state, `${player.name} launched a ship.`, "build"); updateAwards(state);
 }
 
@@ -1791,6 +1842,18 @@ export function reduceGame(state, action) {
       break;
     }
     case "setup_ship": {
+      if (next.extensions.includes("seafarers") && next.phase === "setup_road" && next.currentPlayer === playerId) {
+        const vertexId = next.lastSetupVertex;
+        const edge = next.board.edges[action.edgeId];
+        if (!edge || (edge.a !== vertexId && edge.b !== vertexId) || !legalShips(next, playerId).includes(action.edgeId)) throw new Error("Choose an open sea route beside your setup settlement.");
+        if (player.pieces.ships >= 15) throw new Error("You have used all fifteen ship pieces.");
+        player.ships.push({ edge: action.edgeId, builtTurn: -1 }); player.pieces.ships++;
+        note(next, `${player.name} placed a ship as a starting route.`, "build"); updateAwards(next);
+        next.setupIndex++;
+        if (next.setupIndex >= next.setupOrder.length) finishSetup(next);
+        else { next.currentPlayer = next.setupOrder[next.setupIndex]; next.phase = "setup_settlement"; }
+        break;
+      }
       if (!isExplorersPirates(next) || next.phase !== "setup_ship" || next.currentPlayer !== playerId) throw new Error("Place your starting settler ship beside your harbor settlement.");
       const harborVertex = next.setupVerticesByPlayer?.[playerId]?.harborVertex;
       if (!legalExplorerStarterShipEdges(next, playerId).includes(action.edgeId)) throw new Error("Choose an open sea route beside your harbor settlement.");
