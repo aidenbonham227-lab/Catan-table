@@ -602,17 +602,18 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
     let islandIndex = 0;
     for (const start of landTiles) {
       if (visited.has(start.id)) continue;
-      const islandId = "new-world-" + (++islandIndex);
+      const islandId = start.islandId ?? "new-world-" + (++islandIndex);
+      const homeIsland = Boolean(start.homeIsland) || (seafarersScenario === "wonders_of_catan" && islandId === "world-main");
       const pending = [start.id];
       visited.add(start.id);
       while (pending.length) {
         const tileId = pending.pop();
         const tile = board.tiles[tileId];
         tile.islandId = islandId;
-        tile.homeIsland = seafarersScenario === "wonders_of_catan" && islandId === "world-main";
+        tile.homeIsland = homeIsland;
         for (const edgeId of tile.edges) for (const neighborId of board.edges[edgeId].tiles) {
           const neighbor = board.tiles[neighborId];
-          if (neighbor?.terrain !== "sea" && !visited.has(neighborId)) { visited.add(neighborId); pending.push(neighborId); }
+          if (neighbor?.terrain !== "sea" && !visited.has(neighborId)) { neighbor.islandId = islandId; neighbor.homeIsland = homeIsland; visited.add(neighborId); pending.push(neighborId); }
         }
       }
     }
