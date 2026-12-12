@@ -11,6 +11,13 @@ export const RESOURCE_GLYPHS = { wood: "♣", brick: "▰", sheep: "❋", wheat:
 export const CARD_NAMES = { knight: "Knight", victory_point: "Victory point", monopoly: "Monopoly", year_of_plenty: "Year of plenty", road_building: "Road building" };
 const DEVELOPMENT_DECK = [...Array(14).fill("knight"), ...Array(5).fill("victory_point"), ...Array(2).fill("monopoly"), ...Array(2).fill("year_of_plenty"), ...Array(2).fill("road_building")];
 const DEFAULT_SETTINGS = { target: 10, friendlyRobber: false, balancedDice: false, noEarlySevens: false, discardLimit: 7, tradeRatio: 4, turnTimer: 0, botDifficulty: "normal", setupVariant: "standard" };
+const WONDER_DEFINITIONS = [
+  { id: "grand_castle", name: "Grand Castle", requirement: "1 city and 6+ VP", cost: { brick: 1, wheat: 1, ore: 3 } },
+  { id: "great_bridge", name: "Great Bridge", requirement: "A building at a Great Bridge marker", cost: { wood: 3, wheat: 1, sheep: 1 } },
+  { id: "great_wall", name: "Great Wall", requirement: "A building at a Great Wall marker", cost: { brick: 3, wheat: 1, wood: 1 } },
+  { id: "grand_monument", name: "Grand Monument", requirement: "A city at a port and a 5+ segment route", cost: { wheat: 3, ore: 2 } },
+  { id: "grand_theater", name: "Grand Theater", requirement: "2 cities", cost: { sheep: 3, brick: 1, wood: 1 } },
+];
 const PROGRESS_DECKS = {
   science: ["alchemy", "alchemy", "crane", "crane", "engineering", "invention", "invention", "irrigation", "irrigation", "medicine", "medicine", "mining", "mining", "road_building", "road_building", "smithing", "smithing", "printing"],
   trade: ["commercial_harbor", "commercial_harbor", "guild_dues", "guild_dues", ...Array(6).fill("merchant"), "merchant_fleet", "merchant_fleet", ...Array(4).fill("resource_monopoly"), "trade_monopoly", "trade_monopoly"],
@@ -45,7 +52,7 @@ function moveEpCargoPiece(from, to, kind) {
   }
 }
 function makePlayer(id, name, { bot = false, difficulty = "normal", team = null } = {}) {
-  return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), cloth: 0, coins: 0, coinsUsedThisTurn: 0, bridges: [], fishTokens: [], fishReplacementAvailable: false, fishReplacementTurn: null, fishExchangeUsedTurn: null, oldBoot: false, builtThisActionPhase: false, pieces: { roads: 0, bridges: 0, ships: 0, settlements: 0, harbors: 0, settlers: 2, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], points: 0, bot, difficulty, team };
+  return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), cloth: 0, coins: 0, coinsUsedThisTurn: 0, bridges: [], fishTokens: [], fishReplacementAvailable: false, fishReplacementTurn: null, fishExchangeUsedTurn: null, oldBoot: false, builtThisActionPhase: false, pieces: { roads: 0, bridges: 0, ships: 0, settlements: 0, harbors: 0, settlers: 2, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], wonder: null, points: 0, bot, difficulty, team };
 }
 const note = (state, text, type = "normal") => { state.log.unshift({ text, type, at: Date.now() }); state.log = state.log.slice(0, 36); };
 const playerById = (state, id) => state.players.find((player) => player.id === id);
@@ -56,6 +63,7 @@ function pay(state, player, cost) { for (const [resource, count] of Object.entri
 function pipValue(number) { return number ? 6 - Math.abs(7 - number) : 0; }
 
 function isClothForCatan(state) { return state.extensions.includes("seafarers") && state.settings.seafarersScenario === "cloth_for_catan"; }
+function isWondersOfCatan(state) { return state.extensions.includes("seafarers") && state.settings.seafarersScenario === "wonders_of_catan"; }
 function isFishermen(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "fishermen"; }
 function isRivers(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "rivers"; }
 function isCaravans(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "caravans"; }
@@ -566,7 +574,7 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   const seafarersScenario = settings.seafarersScenario ?? "heading_new_shores";
   if (extensions.includes("cities_knights") && seafarersScenario === "cloth_for_catan") throw new Error("Cloth for Catan and Cities & Knights need a dedicated combined setup. Remove one mode to play this scenario.");
   const epMissionOption = settings.epMission ?? "land_ho";
-  const seafarersTargets = { heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14, forgotten_tribe: 13, cloth_for_catan: 14, new_world: 12 };
+  const seafarersTargets = { heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14, forgotten_tribe: 13, cloth_for_catan: 14, wonders_of_catan: 10, new_world: 12 };
   if (extensions.includes("seafarers") && !Object.hasOwn(seafarersTargets, seafarersScenario)) throw new Error("Choose a playable Seafarers scenario.");
   const defaultTarget = extensions.includes("explorers_pirates") ? epMissionOption === "land_ho" ? 8 : epMissionOption === "pirate_lairs" ? 12 : epMissionOption === "explorers_pirates" ? 17 : 15 : extensions.includes("traders_barbarians") && ["caravans", "barbarian_attack", "merchant_trains"].includes(scenario) ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : seafarersTargets[seafarersScenario]) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
   const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? defaultTarget, tbScenario: scenario, epMission: epMissionOption, seafarersScenario };
@@ -585,10 +593,10 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
     : extensions.includes("explorers_pirates")
     ? (options.epMission === "land_ho" && customMap?.tiles?.some((tile) => tile.terrain === "sea") && customMap.tiles.some((tile) => tile.homeIsland) && customMap.tiles.some((tile) => tile.islandId && !tile.homeIsland) ? customMap : createExplorersPiratesMap({ mission: options.epMission, playerCount: players.length }))
     : extensions.includes("seafarers")
-      ? (seafarersScenario === "cloth_for_catan" ? createSeafarersMap({ scenario: "new_world" }) : customMap?.tiles?.some((tile) => tile.terrain === "sea") ? customMap : createSeafarersMap({ scenario: seafarersScenario }))
+      ? (["cloth_for_catan", "wonders_of_catan"].includes(seafarersScenario) ? createSeafarersMap({ scenario: "new_world" }) : customMap?.tiles?.some((tile) => tile.terrain === "sea") ? customMap : createSeafarersMap({ scenario: seafarersScenario }))
     : customMap;
   const board = extensions.includes("traders_barbarians") && scenario === "barbarian_attack" ? createBarbarianAttackMap() : createBoard({ customMap: gameMap, playerCount: players.length });
-  if (extensions.includes("seafarers") && seafarersScenario === "new_world") {
+  if (extensions.includes("seafarers") && ["new_world", "wonders_of_catan"].includes(seafarersScenario)) {
     const landTiles = board.tiles.filter((tile) => tile.terrain !== "sea");
     const visited = new Set();
     let islandIndex = 0;
@@ -601,6 +609,7 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
         const tileId = pending.pop();
         const tile = board.tiles[tileId];
         tile.islandId = islandId;
+        tile.homeIsland = seafarersScenario === "wonders_of_catan" && islandId === "world-main";
         for (const edgeId of tile.edges) for (const neighborId of board.edges[edgeId].tiles) {
           const neighbor = board.tiles[neighborId];
           if (neighbor?.terrain !== "sea" && !visited.has(neighborId)) { visited.add(neighborId); pending.push(neighborId); }
@@ -717,6 +726,7 @@ export function legalVertices(state, playerId, setup = false) {
     if (!landTiles.length || landTiles.some((tile) => isBarbarianAttack(state) && tile.conquered) || landTiles.some((tile) => blockedByUncapturedLair(state, tile.id) || (!setup && blockedByUnvisitedSpice(state, playerId, tile.id)))) return false;
     if (state.settings.seafarersScenario === "forgotten_tribe" && !landTiles.some((tile) => Number.isInteger(tile.number))) return false;
     if (isClothForCatan(state) && landTiles.some((tile) => !tile.homeIsland)) return false;
+    if (setup && isWondersOfCatan(state) && (vertex.wonderForbiddenSetup || !landTiles.some((tile) => tile.islandId === "world-main"))) return false;
     if (isExplorersPirates(state) && !setup && landTiles.some((tile) => tile.islandId && !tile.homeIsland && !(state.expansions.explorers_pirates?.revealedTiles ?? []).includes(tile.id))) return false;
     const anySeafarersHome = ["four_islands", "fog_islands", "new_world"].includes(state.settings.seafarersScenario);
     if (setup && (state.extensions.includes("seafarers") || isExplorersPirates(state)) && !landTiles.some((tile) => tile.homeIsland || (state.extensions.includes("seafarers") && anySeafarersHome))) return false;
@@ -1637,8 +1647,66 @@ function endTurn(state) {
   checkVictory(state);
 }
 
+function wonderRequirementMet(state, player, wonder) {
+  const cities = player.structures.filter((building) => building.kind === "city");
+  const hasMarkerBuilding = (marker) => player.structures.some((building) => state.board.vertices[building.vertex]?.wonderMarkers?.includes(marker));
+  if (wonder.id === "grand_castle") return cities.length >= 1 && player.points >= 6;
+  if (wonder.id === "great_bridge") return hasMarkerBuilding("great_bridge");
+  if (wonder.id === "great_wall") return hasMarkerBuilding("great_wall");
+  if (wonder.id === "grand_theater") return cities.length >= 2;
+  if (wonder.id === "grand_monument") {
+    const portEdges = new Set((state.board.ports ?? []).map((port) => port.edge));
+    const cityAtPort = cities.some((building) => state.board.vertices[building.vertex]?.edges.some((edgeId) => portEdges.has(edgeId)));
+    return cityAtPort && roadLength(state, player) >= 5;
+  }
+  return false;
+}
+
+export function getWonderChoices(state, playerId) {
+  if (!isWondersOfCatan(state) || !state.expansions.seafarers?.wonders) return [];
+  const player = playerById(state, playerId);
+  if (!player) return [];
+  return WONDER_DEFINITIONS.map((wonder) => {
+    const claimedBy = state.expansions.seafarers.wonders.claimed[wonder.id] ?? null;
+    const ownWonder = player.wonder?.id === wonder.id;
+    const eligible = !player.wonder && claimedBy === null && wonderRequirementMet(state, player, wonder);
+    return { ...wonder, claimedBy, level: ownWonder ? player.wonder.level : 0, eligible,
+      canStart: eligible && hasResources(player, wonder.cost),
+      canBuildLevel: ownWonder && player.wonder.level < 4 && hasResources(player, wonder.cost) };
+  });
+}
+
 function checkVictory(state) {
   updateAwards(state);
+  if (isWondersOfCatan(state)) {
+    const active = playerById(state, state.currentPlayer);
+    let winner = null;
+    let winningPoints = 0;
+    if (active && state.teams) {
+      const teamMembers = state.players.filter((entry) => entry.team === active.team);
+      const rivalTeams = [...new Set(state.players.map((entry) => entry.team).filter((team) => team !== active.team))];
+      const activeLevel = Math.max(0, ...teamMembers.map((entry) => entry.wonder?.level ?? 0));
+      const rivalLevel = Math.max(0, ...state.players.filter((entry) => entry.team !== active.team).map((entry) => entry.wonder?.level ?? 0));
+      const teamScore = teamMembers.reduce((sum, entry) => sum + entry.points, 0);
+      if (teamMembers.some((entry) => (entry.wonder?.level ?? 0) >= 4)
+        || activeLevel > rivalLevel && teamScore >= Number(state.settings.target || 10)) {
+        winner = active;
+        winningPoints = teamScore;
+      }
+    } else if (active) {
+      const activeLevel = active.wonder?.level ?? 0;
+      const rivalLevel = Math.max(0, ...state.players.filter((entry) => entry.id !== active.id).map((entry) => entry.wonder?.level ?? 0));
+      if (activeLevel >= 4 || activeLevel > rivalLevel && active.points >= Number(state.settings.target || 10)) {
+        winner = active;
+        winningPoints = active.points;
+      }
+    }
+    if (!winner) return;
+    state.gameOver = { playerId: winner.id, team: winner.team, points: winningPoints };
+    state.phase = "finished";
+    note(state, state.teams ? `Team ${winner.team + 1} wins the Wonder race with ${winningPoints} points!` : `${winner.name} wins the Wonder race!`, "system");
+    return;
+  }
   let winner;
   let winningPoints = 0;
   if (state.teams) {
@@ -1696,11 +1764,11 @@ function placeSettlement(state, player, vertexId, setup) {
   }
   if (isRivers(state) && state.board.riverVertices?.includes(vertexId)) addRiverCoins(state, player, 1);
   const scenario = state.settings.seafarersScenario;
-  const discoveryScoring = ["heading_new_shores", "four_islands", "through_desert", "new_world"].includes(scenario);
+  const discoveryScoring = ["heading_new_shores", "four_islands", "through_desert", "new_world", "wonders_of_catan"].includes(scenario);
   if (!setup && state.extensions.includes("seafarers") && discoveryScoring) {
     player.discoveredIslands ??= [];
     const islands = [...new Set(state.board.vertices[vertexId].tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.terrain !== "sea" && tile.islandId).map((tile) => tile.islandId))];
-    const points = scenario === "new_world" ? 1 : 2;
+    const points = ["new_world", "wonders_of_catan"].includes(scenario) ? 1 : 2;
     for (const islandId of islands) if (!player.discoveredIslands.includes(islandId)) {
       player.discoveredIslands.push(islandId); player.scenarioVP = (player.scenarioVP ?? 0) + points;
       note(state, player.name + " founded a settlement on " + islandId + " for " + points + " discovery point" + (points === 1 ? "" : "s") + ".", "build");
@@ -2553,6 +2621,35 @@ export function reduceGame(state, action) {
       if (harbor) harbor.cargo.settler = true; else ship.cargo.settler = true;
       player.pieces.settlers--;
       note(next, `${player.name} built a settler ${harbor ? "in a harbor basin" : "aboard a ship"}.`, "build");
+      break;
+    }
+    case "start_wonder": {
+      requireTurn(next, playerId);
+      if (!isWondersOfCatan(next)) throw new Error("Wonder building is available only in The Wonders of Catan.");
+      if (!["main", "paired_action", "between_build"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Roll before starting a wonder.");
+      const wonder = getWonderChoices(next, playerId).find((entry) => entry.id === action.wonderId);
+      if (!wonder?.eligible) throw new Error("Meet an unclaimed wonder's requirement before choosing it. You may build only one wonder.");
+      if (!wonder.canStart) throw new Error("You need the printed five-resource cost to start this wonder.");
+      pay(next, player, wonder.cost);
+      next.expansions.seafarers.wonders.claimed[wonder.id] = playerId;
+      player.wonder = { id: wonder.id, level: 1 };
+      note(next, `${player.name} started the ${wonder.name} and completed level 1.`, "build");
+      checkVictory(next);
+      if (!next.gameOver && next.phase === "between_build" && next.betweenBuildMode === "single") advanceBetweenBuild(next, playerId);
+      break;
+    }
+    case "build_wonder_level": {
+      requireTurn(next, playerId);
+      if (!isWondersOfCatan(next) || !player.wonder) throw new Error("Choose a wonder before building its levels.");
+      if (!["main", "paired_action", "between_build"].includes(next.phase) || (next.phase === "main" && next.dice === null)) throw new Error("Roll before building a wonder level.");
+      const wonder = WONDER_DEFINITIONS.find((entry) => entry.id === player.wonder.id);
+      if (!wonder || player.wonder.level >= 4) throw new Error("Your wonder is already complete.");
+      if (!hasResources(player, wonder.cost)) throw new Error("You need the printed five-resource cost for the next level.");
+      pay(next, player, wonder.cost);
+      player.wonder.level++;
+      note(next, `${player.name} advanced the ${wonder.name} to level ${player.wonder.level}.`, "build");
+      checkVictory(next);
+      if (!next.gameOver && next.phase === "between_build" && next.betweenBuildMode === "single") advanceBetweenBuild(next, playerId);
       break;
     }
     case "build_road": {
