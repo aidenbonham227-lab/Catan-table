@@ -1,5 +1,5 @@
 import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, shuffle } from "./board.js?v=20261210i";
-import { createRuleSet } from "./rules.js?v=20261210f";
+import { createRuleSet } from "./rules.js?v=20261212a";
 import { initializeMerchantTrains, isMerchantTrains, legalWagonPlacements, wagonBonusPointsAtVertex, wagonOnRoadCount } from "./scenarios/merchant-trains.js?v=20261210f";
 
 export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"];
@@ -564,7 +564,7 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   const scenario = tbScenario ?? settings.tbScenario ?? "fishermen";
   const seafarersScenario = settings.seafarersScenario ?? "heading_new_shores";
   const epMissionOption = settings.epMission ?? "land_ho";
-  const seafarersTargets = { heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14, new_world: 12 };
+  const seafarersTargets = { heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14, forgotten_tribe: 13, new_world: 12 };
   if (extensions.includes("seafarers") && !Object.hasOwn(seafarersTargets, seafarersScenario)) throw new Error("Choose a playable Seafarers scenario.");
   const defaultTarget = extensions.includes("explorers_pirates") ? epMissionOption === "land_ho" ? 8 : epMissionOption === "pirate_lairs" ? 12 : epMissionOption === "explorers_pirates" ? 17 : 15 : extensions.includes("traders_barbarians") && ["caravans", "barbarian_attack", "merchant_trains"].includes(scenario) ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : seafarersTargets[seafarersScenario]) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
   const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? defaultTarget, tbScenario: scenario, epMission: epMissionOption, seafarersScenario };
@@ -711,6 +711,7 @@ export function legalVertices(state, playerId, setup = false) {
   return state.board.vertices.filter((vertex) => {
     const landTiles = vertex.tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.terrain !== "sea");
     if (!landTiles.length || landTiles.some((tile) => isBarbarianAttack(state) && tile.conquered) || landTiles.some((tile) => blockedByUncapturedLair(state, tile.id) || (!setup && blockedByUnvisitedSpice(state, playerId, tile.id)))) return false;
+    if (state.settings.seafarersScenario === "forgotten_tribe" && !landTiles.some((tile) => Number.isInteger(tile.number))) return false;
     if (isExplorersPirates(state) && !setup && landTiles.some((tile) => tile.islandId && !tile.homeIsland && !(state.expansions.explorers_pirates?.revealedTiles ?? []).includes(tile.id))) return false;
     const anySeafarersHome = ["four_islands", "fog_islands", "new_world"].includes(state.settings.seafarersScenario);
     if (setup && (state.extensions.includes("seafarers") || isExplorersPirates(state)) && !landTiles.some((tile) => tile.homeIsland || (state.extensions.includes("seafarers") && anySeafarersHome))) return false;
@@ -793,7 +794,7 @@ function visibleVictoryPoints(state, player) {
 
 export function legalRobberTiles(state) {
   if (state.extensions.includes("cities_knights") && !state.barbarianAttacks) return [];
-  const candidates = state.board.tiles.filter((tile) => tile.id !== state.board.robber && tile.terrain !== "sea" && tile.terrain !== "oasis");
+  const candidates = state.board.tiles.filter((tile) => tile.id !== state.board.robber && tile.terrain !== "sea" && tile.terrain !== "oasis" && (state.settings.seafarersScenario !== "forgotten_tribe" || Number.isInteger(tile.number)));
   if (!state.settings.friendlyRobber) return candidates.map((tile) => tile.id);
   const safe = candidates.filter((tile) => tile.vertices.every((vertexId) => {
     const ownerId = structureAt(state, vertexId)?.playerId;
@@ -802,7 +803,7 @@ export function legalRobberTiles(state) {
   }));
   if (safe.length) return safe.map((tile) => tile.id);
   const desert = state.board.tiles.find((tile) => tile.terrain === "desert");
-  return desert ? [desert.id] : candidates.map((tile) => tile.id);
+  return state.settings.seafarersScenario === "forgotten_tribe" ? candidates.map((tile) => tile.id) : desert ? [desert.id] : candidates.map((tile) => tile.id);
 }
 
 export function legalRobberChaseTiles(state) {
@@ -1642,6 +1643,7 @@ function placeSettlement(state, player, vertexId, setup) {
   if (!setup) pay(state, player, COSTS.settlement);
   const kind = setupCity ? "city" : setupHarbor ? "harbor" : "settlement";
   player.structures.push({ vertex: vertexId, kind, ...(kind === "harbor" ? { cargo: emptyEpCargo() } : {}) });
+  if (!setup) placePendingForgottenPorts(state, player);
   if (!setup && isMerchantTrains(state) && ["main", "paired_action"].includes(state.phase)) player.builtThisActionPhase = true;
   if (kind === "city") player.pieces.cities++;
   else if (kind === "harbor") player.pieces.harbors++;
@@ -1723,6 +1725,55 @@ function discoverSeafarersFogAtEdge(state, player, edgeId) {
   } else note(state, `${player.name} explored a sea hex.`, "system");
 }
 
+function validForgottenPortEdges(state, player) {
+  return state.board.edges.filter((edge) => {
+    if (!edge.tiles.some((tileId) => state.board.tiles[tileId].terrain === "sea")) return false;
+    if (![edge.a, edge.b].some((vertexId) => player.structures.some((building) => building.vertex === vertexId))) return false;
+    return !(state.board.ports ?? []).some((port) => {
+      const other = state.board.edges[port.edge];
+      return other && [edge.a, edge.b].some((vertexId) => vertexId === other.a || vertexId === other.b);
+    });
+  });
+}
+
+function placePendingForgottenPorts(state, player) {
+  const expansion = state.expansions.seafarers;
+  const pending = expansion?.pendingPorts?.[player.id] ?? [];
+  while (pending.length) {
+    const edge = validForgottenPortEdges(state, player)[0];
+    if (!edge) break;
+    const port = pending.shift();
+    state.board.ports.push({ edge: edge.id, ratio: port.resource ? 2 : 3, resource: port.resource });
+    note(state, player.name + " placed a discovered " + (port.resource ? RESOURCE_LABELS[port.resource] : "general") + " port. It is ready to trade.", "build");
+  }
+}
+
+function resolveForgottenTribeReward(state, player, edgeId) {
+  const expansion = state.expansions.seafarers;
+  if (state.settings.seafarersScenario !== "forgotten_tribe" || !expansion) return;
+  if (["setup_settlement", "setup_road", "setup_ship"].includes(state.phase)) return;
+  const reward = expansion.edgeRewards?.[edgeId];
+  if (!reward) return;
+  delete expansion.edgeRewards[edgeId];
+  if (reward.kind === "vp") {
+    player.scenarioVP = (player.scenarioVP ?? 0) + 1;
+    recalculatePoints(state);
+    note(state, player.name + " found a Forgotten Tribe victory point.", "build");
+  } else if (reward.kind === "development") {
+    if (!state.devDeck.length) { expansion.edgeRewards[edgeId] = reward; return; }
+    const type = state.devDeck.pop();
+    player.development.push({ type, boughtTurn: state.turn });
+    recalculatePoints(state);
+    note(state, player.name + " found a development card among the Forgotten Tribe. It counts as bought this turn.", "build");
+  } else if (reward.kind === "port") {
+    expansion.pendingPorts[player.id] ??= [];
+    expansion.pendingPorts[player.id].push({ resource: reward.resource });
+    const before = expansion.pendingPorts[player.id].length;
+    placePendingForgottenPorts(state, player);
+    if (expansion.pendingPorts[player.id].length === before) note(state, player.name + " found a port and will place it when a valid coastal settlement edge is available.", "build");
+  }
+}
+
 function placeRoad(state, player, edgeId, setup) {
   const settlement = setup ? state.lastSetupVertex : null;
   if (!legalRoads(state, player.id, settlement).includes(edgeId)) throw new Error("That road does not connect to your network.");
@@ -1775,6 +1826,7 @@ function placeShip(state, player, edgeId, replaceEdgeId = null) {
   player.pieces.ships = player.ships.length;
   if (state.freeRoads > 0) state.freeRoads--;
   discoverSeafarersFogAtEdge(state, player, edgeId);
+  resolveForgottenTribeReward(state, player, edgeId);
   note(state, `${player.name} launched a ship.`, "build"); updateAwards(state);
 }
 
@@ -2494,6 +2546,7 @@ export function reduceGame(state, action) {
       if (!move) throw new Error("Only one open ship that was built on an earlier turn may move this turn.");
       const ship = player.ships.find((entry) => entry.edge === move.fromEdge);
       ship.edge = move.toEdge; ship.movedTurn = next.turn; player.shipMoveTurn = next.turn;
+      resolveForgottenTribeReward(next, player, move.toEdge);
       note(next, `${player.name} moved a ship.`, "build"); updateAwards(next); checkVictory(next); break;
     }
     case "found_settlement": {

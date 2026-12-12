@@ -1,7 +1,7 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261212c";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261212d";
 import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210i";
-import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261210f";
-import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261210j";
+import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261212a";
+import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261212a";
 import { chooseBotAction } from "./engine/bots.js?v=20261212c";
 import { runBotSimulation } from "./engine/simulation.js?v=20261210k";
 import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210f";
@@ -147,7 +147,7 @@ function defaultTargetFor(extensions = selectedExtensions, scenario = lobbySetti
   if (extensions.has("traders_barbarians") && scenario === "merchant_trains") return 12;
   if (extensions.has("traders_barbarians") && ["caravans", "barbarian_attack"].includes(scenario)) return 12;
   if (extensions.has("seafarers") && extensions.has("cities_knights")) return 16;
-  if (extensions.has("seafarers")) return ({ heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14, new_world: 12 })[seafarersScenario] ?? 14;
+  if (extensions.has("seafarers")) return ({ heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14, forgotten_tribe: 13, new_world: 12 })[seafarersScenario] ?? 14;
   if (extensions.has("cities_knights")) return 13;
   return 10;
 }
@@ -157,13 +157,13 @@ function gameModeLabel() {
   if (scenario) names.push(TB_SCENARIOS.find(([id]) => id === scenario)?.[1] ?? scenario);
   const mission = gameState?.expansions?.explorers_pirates?.mission;
   if (mission) names.push(({ land_ho: "Land Ho!", pirate_lairs: "Pirate Lairs", fish_for_catan: "Fish for Catan", spices_for_catan: "Spices for Catan", explorers_pirates: "Explorers & Pirates" })[mission] ?? mission);
-  if (gameState?.extensions?.includes("seafarers")) names.push(({ heading_new_shores: "Heading for New Shores", four_islands: "The Four Islands", fog_islands: "The Fog Islands", through_desert: "Through the Desert", new_world: "New World" })[gameState.settings.seafarersScenario] ?? "Heading for New Shores");
+  if (gameState?.extensions?.includes("seafarers")) names.push(({ heading_new_shores: "Heading for New Shores", four_islands: "The Four Islands", fog_islands: "The Fog Islands", through_desert: "Through the Desert", forgotten_tribe: "The Forgotten Tribe", new_world: "New World" })[gameState.settings.seafarersScenario] ?? "Heading for New Shores");
   return names.join(" · ") || "CORE GAME";
 }
 function selectedModeSummary() {
   const names = EXTENSION_GROUPS.filter((group) => selectedExtensions.has(group.id)).map((group) => group.title);
   if (selectedExtensions.has("explorers_pirates")) names.push(({ land_ho: "Land Ho!", pirate_lairs: "Pirate Lairs", fish_for_catan: "Fish for Catan", spices_for_catan: "Spices for Catan", explorers_pirates: "Combined E&P house variant" })[lobbySettings.epMission] ?? "Land Ho!");
-  if (selectedExtensions.has("seafarers")) names.push(({ heading_new_shores: "Heading for New Shores", four_islands: "The Four Islands", fog_islands: "The Fog Islands", through_desert: "Through the Desert", new_world: "New World" })[lobbySettings.seafarersScenario] ?? "Heading for New Shores");
+  if (selectedExtensions.has("seafarers")) names.push(({ heading_new_shores: "Heading for New Shores", four_islands: "The Four Islands", fog_islands: "The Fog Islands", through_desert: "Through the Desert", forgotten_tribe: "The Forgotten Tribe", new_world: "New World" })[lobbySettings.seafarersScenario] ?? "Heading for New Shores");
   return names.length ? names.join(" · ") : "Core game";
 }
 function moduleCard(group) {
@@ -201,15 +201,16 @@ function tbScenarioSelector() {
 
 function seafarersScenarioSelector() {
   if (!selectedExtensions.has("seafarers")) return "";
-  const scenarios = [["heading_new_shores", "1 · Heading for New Shores"], ["four_islands", "2 · The Four Islands"], ["fog_islands", "3 · The Fog Islands"], ["through_desert", "4 · Through the Desert"], ["new_world", "New World · variable setup"]];
+  const scenarios = [["heading_new_shores", "1 · Heading for New Shores"], ["four_islands", "2 · The Four Islands"], ["fog_islands", "3 · The Fog Islands"], ["through_desert", "4 · Through the Desert"], ["forgotten_tribe", "5 · The Forgotten Tribe · generated"], ["new_world", "New World · variable setup"]];
   const notes = {
     heading_new_shores: "Sail to the remote island; its first settlement earns 2 discovery points. Generated map adaptation.",
     four_islands: "Choose one or two starting islands as home; the first settlement on each other island earns 2 points. Generated map adaptation.",
     fog_islands: "Routes reveal face-down terrain and number tiles; discovering land grants one resource. Generated map adaptation.",
     through_desert: "Start on the main island; the desert separates unexplored regions, each worth a first-settlement bonus. Generated map adaptation.",
+    forgotten_tribe: "Explore marked sea routes for eight VP tokens, four face-down development cards, and six port tokens. Generated reward layout.",
     new_world: "Choose one or two starting islands as home; your first settlement on each other island earns 1 point. Generated variable-map adaptation.",
   };
-  return `<label class="setting module-scenario-setting"><span>Seafarers scenario</span><select data-setting="seafarersScenario">${scenarios.map(([id, name]) => `<option value="${id}" ${lobbySettings.seafarersScenario === id ? "selected" : ""}>${name} · playable</option>`).join("")}</select><small>${notes[lobbySettings.seafarersScenario]} Scenarios 5–8 remain in the rulebook but are not playable yet.</small></label>`;
+  return `<label class="setting module-scenario-setting"><span>Seafarers scenario</span><select data-setting="seafarersScenario">${scenarios.map(([id, name]) => `<option value="${id}" ${lobbySettings.seafarersScenario === id ? "selected" : ""}>${name} · playable</option>`).join("")}</select><small>${notes[lobbySettings.seafarersScenario]} Scenarios 6–8 remain in the rulebook but are not playable yet.</small></label>`;
 }
 
 function epMissionSelector() {
@@ -293,6 +294,13 @@ function boardGeometry(board, { preview = false, isEditor = false } = {}) {
     const target = selectedEdgeIds.has(ship.edge);
     return `<g class="ship-piece ${selectable ? "ship-movable" : ""} ${target ? "ship-target" : ""}" transform="translate(${(a.x + b.x) / 2},${(a.y + b.y) / 2}) rotate(${Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI})" ${selectable ? `data-ship-edge="${ship.edge}"` : ""} aria-label="${player.name}'s ship${ship.cargo?.settler ? " carrying a settler" : ""}${ship.cargo?.crews ? ` carrying ${ship.cargo.crews} crew` : ""}${ship.cargo?.fish ? " carrying fish" : ""}${ship.cargo?.spices ? ` carrying ${ship.cargo.spices} spice sacks` : ""}"><path d="M-9 1h18l-4 5h-10z" fill="${player.color}"/><path d="M-1-7v8h6z" fill="#fff8e9"/><path d="M-4-4v5h2v-5z" fill="#fff8e9"/>${ship.cargo?.settler ? `<circle cx="6" cy="-5" r="3" fill="#fff8e9" stroke="${player.color}" stroke-width="1.4"/><text x="6" y="-4" fill="${player.color}" font-size="3.5" text-anchor="middle">S</text>` : ""}${ship.cargo?.crews ? `<text class="ship-crew-count" x="7" y="-4">${ship.cargo.crews}C</text>` : ""}${ship.cargo?.fish ? `<text class="ship-crew-count" x="7" y="5">F</text>` : ""}${ship.cargo?.spices ? `<text class="ship-crew-count" x="-7" y="-5">${ship.cargo.spices}S</text>` : ""}</g>`;
   })).join("") : "";
+  const forgottenRewardMarkers = gameState && !preview && !isEditor && gameState.settings.seafarersScenario === "forgotten_tribe" ? Object.entries(gameState.expansions.seafarers?.edgeRewards ?? {}).map(([edgeKey, reward]) => {
+    const edge = board.edges[Number(edgeKey)]; if (!edge) return "";
+    const a = board.vertices[edge.a]; const b = board.vertices[edge.b]; const x = (a.x + b.x) / 2; const y = (a.y + b.y) / 2 - 9;
+    const label = reward.kind === "vp" ? "1" : reward.kind === "development" ? "?" : "P";
+    const tint = reward.kind === "vp" ? "#d3a84d" : reward.kind === "development" ? "#6b5462" : "#4d8490";
+    return '<g class="forgotten-reward-marker" transform="translate(' + x + ',' + y + ')" aria-label="' + (reward.kind === "vp" ? "One victory point" : reward.kind === "development" ? "Face-down development card" : "Port") + '"><circle r="5.5" fill="' + tint + '" stroke="#fff7e7" stroke-width="1.2"/><text y="1.8" text-anchor="middle" font-size="5.5" font-weight="800" fill="#fffaf0">' + label + '</text></g>';
+  }).join("") : "";
   const barbarianKnightMarkers = gameState && !preview && !isEditor && gameState.expansions.traders_barbarians?.scenario === "barbarian_attack" ? gameState.players.flatMap((player) => (player.barbarianKnights ?? []).map((knight) => {
     const edge = board.edges[knight.edge]; if (!edge) return "";
     const a = board.vertices[edge.a]; const b = board.vertices[edge.b]; const selectable = player.id === localPlayerId && gameState.phase === "barbarian_movement" && buildMode?.startsWith("barbarian_move") && legalBarbarianKnightMoves(gameState, localPlayerId, knight.edge, buildMode.endsWith("5") ? 5 : 3).length > 0;
@@ -342,7 +350,7 @@ function boardGeometry(board, { preview = false, isEditor = false } = {}) {
   return `<svg class="board-svg ${isEditor ? "editor-svg" : ""}" viewBox="${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}" role="img" aria-label="Hex island board" preserveAspectRatio="xMidYMid meet">
     <defs><pattern id="water" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M0 7q3-3 6 0t6 0" fill="none" stroke="#75aaa9" stroke-opacity=".17" stroke-width=".8"/></pattern></defs>
     <rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="#163a46" rx="16"/><rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="url(#water)" rx="16"/>
-    ${hexes}${riverLines}${bridgeSiteMarkers}${roadLines}${merchantMarks}${caravanMarkers}${shipMarkers}${barbarianKnightMarkers}${fishLabels}${portLabels}${buildings}${knightMarkers}${markers}
+    ${hexes}${riverLines}${bridgeSiteMarkers}${roadLines}${merchantMarks}${caravanMarkers}${shipMarkers}${forgottenRewardMarkers}${barbarianKnightMarkers}${fishLabels}${portLabels}${buildings}${knightMarkers}${markers}
   </svg>`;
 }
 
