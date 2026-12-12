@@ -1,4 +1,4 @@
-import { canPay, getWonderChoices, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261212i";
+import { canPay, getWonderChoices, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261212j";
 import { legalWagonPlacements, wagonBonusPointsAtVertex } from "./scenarios/merchant-trains.js?v=20261210f";
 
 function cardTotal(player) { return [...RESOURCES, ...COMMODITIES].reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
@@ -155,19 +155,35 @@ function routeExtensionCandidate(state, player, action, context) {
 
 function playerTradeForGoal(state, player, goal) {
   if (!goal || state.offers.some((offer) => offer.from === player.id) || player.lastTradeOfferTurn === state.turn) return null;
-  const get = Object.entries(goal.cost).filter(([resource, count]) => player.resources[resource] < count)
-    .sort((a, b) => (player.resources[a[0]] - a[1]) - (player.resources[b[0]] - b[1]))[0]?.[0];
-  if (!get) return null;
-  const targets = state.players.filter((entry) => entry.id !== player.id && entry.resources[get] > 0)
-    .map((entry) => ({ player: entry, goal: currentGoal(state, entry) }))
-    .filter(({ player: target, goal: targetGoal }) => target.resources[get] > (targetGoal?.cost[get] ?? 0));
-  for (const { player: target, goal: targetGoal } of targets) {
-    const give = RESOURCES.find((resource) => resource !== get
-      && player.resources[resource] > (goal.cost[resource] ?? 0)
-      && targetGoal && (target.resources[resource] < (targetGoal.cost[resource] ?? 0) || target.resources[resource] < 2));
-    if (give) return { type: "offer_trade", targetId: target.id, give, giveCount: 1, get, getCount: 1 };
+  const shortages = Object.entries(goal.cost).filter(([resource, count]) => player.resources[resource] < count)
+    .sort((a, b) => (player.resources[a[0]] - a[1]) - (player.resources[b[0]] - b[1]));
+  const candidates = [];
+  for (const [get, needed] of shortages) {
+    const missing = needed - player.resources[get];
+    for (const target of state.players.filter((entry) => entry.id !== player.id)) {
+      const targetGoal = currentGoal(state, target);
+      const targetReserve = targetGoal?.cost[get] ?? 1;
+      if (target.resources[get] <= targetReserve) continue;
+      for (const give of RESOURCES) {
+        if (give === get || player.resources[give] <= (goal.cost[give] ?? 0)) continue;
+        const targetNeed = targetGoal
+          ? Math.max(0, (targetGoal.cost[give] ?? 0) - target.resources[give])
+          : Math.max(0, 2 - target.resources[give]);
+        if (!targetNeed) continue;
+        candidates.push({
+          target,
+          give,
+          get,
+          score: missing * 4 + targetNeed * 3
+            + Math.min(2, player.resources[give] - (goal.cost[give] ?? 0)) * 0.1
+            + (target.bot ? 0 : 1),
+        });
+      }
+    }
   }
-  return null;
+  candidates.sort((a, b) => b.score - a.score || a.target.id - b.target.id);
+  const best = candidates[0];
+  return best ? { type: "offer_trade", targetId: best.target.id, give: best.give, giveCount: 1, get: best.get, getCount: 1 } : null;
 }
 
 function acceptsTrade(state, player, offer) {
