@@ -1,8 +1,8 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261212b";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261212c";
 import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210i";
 import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261210f";
 import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261210j";
-import { chooseBotAction } from "./engine/bots.js?v=20261212b";
+import { chooseBotAction } from "./engine/bots.js?v=20261212c";
 import { runBotSimulation } from "./engine/simulation.js?v=20261210k";
 import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210f";
 import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210f";
@@ -1025,8 +1025,9 @@ function enhanceGameLayout() {
     });
   }
   const side = document.querySelector(".side-column");
-  for (const panel of side?.querySelectorAll(":scope > .side-panel") ?? []) {
-    if (panel.querySelector(":scope > .panel-collapse-toggle")) continue;
+  const sidePanels = side ? Array.from(side.children).filter((panel) => panel.classList.contains("side-panel")) : [];
+  for (const panel of sidePanels) {
+    if (Array.from(panel.children).some((child) => child.classList.contains("panel-collapse-toggle"))) continue;
     const key = [...panel.classList].find((name) => name !== "side-panel") ?? "table-panel";
     panel.dataset.panelKey = key;
     const title = panel.querySelector("h2")?.textContent?.trim() ?? "Table details";
