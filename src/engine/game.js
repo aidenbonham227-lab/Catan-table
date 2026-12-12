@@ -1,5 +1,5 @@
 import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, shuffle } from "./board.js?v=20261210i";
-import { createRuleSet } from "./rules.js?v=20261212a";
+import { createRuleSet } from "./rules.js?v=20261212b";
 import { initializeMerchantTrains, isMerchantTrains, legalWagonPlacements, wagonBonusPointsAtVertex, wagonOnRoadCount } from "./scenarios/merchant-trains.js?v=20261210f";
 
 export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"];
@@ -45,7 +45,7 @@ function moveEpCargoPiece(from, to, kind) {
   }
 }
 function makePlayer(id, name, { bot = false, difficulty = "normal", team = null } = {}) {
-  return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), coins: 0, coinsUsedThisTurn: 0, bridges: [], fishTokens: [], fishReplacementAvailable: false, fishReplacementTurn: null, fishExchangeUsedTurn: null, oldBoot: false, builtThisActionPhase: false, pieces: { roads: 0, bridges: 0, ships: 0, settlements: 0, harbors: 0, settlers: 2, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], points: 0, bot, difficulty, team };
+  return { id, name, color: COLORS[id], resources: blankResources(), commodities: blankCommodities(), cloth: 0, coins: 0, coinsUsedThisTurn: 0, bridges: [], fishTokens: [], fishReplacementAvailable: false, fishReplacementTurn: null, fishExchangeUsedTurn: null, oldBoot: false, builtThisActionPhase: false, pieces: { roads: 0, bridges: 0, ships: 0, settlements: 0, harbors: 0, settlers: 2, cities: 0, knights: 6, cityWalls: 0 }, structures: [], roads: [], ships: [], shipMoveTurn: null, knights: [], development: [], progressCards: [], progressTracks: { science: 0, trade: 0, politics: 0 }, playedKnights: 0, scenarioVP: 0, discoveredIslands: [], points: 0, bot, difficulty, team };
 }
 const note = (state, text, type = "normal") => { state.log.unshift({ text, type, at: Date.now() }); state.log = state.log.slice(0, 36); };
 const playerById = (state, id) => state.players.find((player) => player.id === id);
@@ -55,6 +55,7 @@ const hasResources = (player, cost) => Object.entries(cost).every(([resource, co
 function pay(state, player, cost) { for (const [resource, count] of Object.entries(cost)) { player.resources[resource] -= count; state.bank[resource] += count; } }
 function pipValue(number) { return number ? 6 - Math.abs(7 - number) : 0; }
 
+function isClothForCatan(state) { return state.extensions.includes("seafarers") && state.settings.seafarersScenario === "cloth_for_catan"; }
 function isFishermen(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "fishermen"; }
 function isRivers(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "rivers"; }
 function isCaravans(state) { return state.extensions.includes("traders_barbarians") && state.expansions.traders_barbarians?.scenario === "caravans"; }
@@ -563,8 +564,9 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   const rngState = Math.floor(Math.random() * 0x100000000) >>> 0;
   const scenario = tbScenario ?? settings.tbScenario ?? "fishermen";
   const seafarersScenario = settings.seafarersScenario ?? "heading_new_shores";
+  if (extensions.includes("cities_knights") && seafarersScenario === "cloth_for_catan") throw new Error("Cloth for Catan and Cities & Knights need a dedicated combined setup. Remove one mode to play this scenario.");
   const epMissionOption = settings.epMission ?? "land_ho";
-  const seafarersTargets = { heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14, forgotten_tribe: 13, new_world: 12 };
+  const seafarersTargets = { heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14, forgotten_tribe: 13, cloth_for_catan: 14, new_world: 12 };
   if (extensions.includes("seafarers") && !Object.hasOwn(seafarersTargets, seafarersScenario)) throw new Error("Choose a playable Seafarers scenario.");
   const defaultTarget = extensions.includes("explorers_pirates") ? epMissionOption === "land_ho" ? 8 : epMissionOption === "pirate_lairs" ? 12 : epMissionOption === "explorers_pirates" ? 17 : 15 : extensions.includes("traders_barbarians") && ["caravans", "barbarian_attack", "merchant_trains"].includes(scenario) ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : seafarersTargets[seafarersScenario]) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
   const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? defaultTarget, tbScenario: scenario, epMission: epMissionOption, seafarersScenario };
@@ -583,7 +585,7 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
     : extensions.includes("explorers_pirates")
     ? (options.epMission === "land_ho" && customMap?.tiles?.some((tile) => tile.terrain === "sea") && customMap.tiles.some((tile) => tile.homeIsland) && customMap.tiles.some((tile) => tile.islandId && !tile.homeIsland) ? customMap : createExplorersPiratesMap({ mission: options.epMission, playerCount: players.length }))
     : extensions.includes("seafarers")
-      ? (customMap?.tiles?.some((tile) => tile.terrain === "sea") ? customMap : createSeafarersMap({ scenario: seafarersScenario }))
+      ? (seafarersScenario === "cloth_for_catan" ? createSeafarersMap({ scenario: "new_world" }) : customMap?.tiles?.some((tile) => tile.terrain === "sea") ? customMap : createSeafarersMap({ scenario: seafarersScenario }))
     : customMap;
   const board = extensions.includes("traders_barbarians") && scenario === "barbarian_attack" ? createBarbarianAttackMap() : createBoard({ customMap: gameMap, playerCount: players.length });
   if (extensions.includes("seafarers") && seafarersScenario === "new_world") {
@@ -608,7 +610,9 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   }
   const setupOrder = extensions.includes("explorers_pirates")
     ? [...players.map((p) => p.id), ...players.map((p) => p.id).reverse(), ...players.flatMap((p) => [p.id, p.id])]
-    : [...players.map((p) => p.id), ...players.map((p) => p.id).reverse()];
+    : seafarersScenario === "cloth_for_catan"
+      ? [...players.map((p) => p.id), ...players.map((p) => p.id).reverse(), ...players.map((p) => p.id)]
+      : [...players.map((p) => p.id), ...players.map((p) => p.id).reverse()];
   const state = {
     version: 1, gameId: `${Date.now()}-${Math.random().toString(36).slice(2)}`, rngState, actionHistory: [], offerSequence: 1, players, board, settings: options, extensions, expansions: {}, teams: teams || extensions.includes("teams"), fog: null,
     phase: "setup_settlement", setupIndex: 0, setupOrder, setupVerticesByPlayer: {}, turn: 0, round: 0, currentPlayer: setupOrder[0],
@@ -712,6 +716,7 @@ export function legalVertices(state, playerId, setup = false) {
     const landTiles = vertex.tiles.map((tileId) => state.board.tiles[tileId]).filter((tile) => tile.terrain !== "sea");
     if (!landTiles.length || landTiles.some((tile) => isBarbarianAttack(state) && tile.conquered) || landTiles.some((tile) => blockedByUncapturedLair(state, tile.id) || (!setup && blockedByUnvisitedSpice(state, playerId, tile.id)))) return false;
     if (state.settings.seafarersScenario === "forgotten_tribe" && !landTiles.some((tile) => Number.isInteger(tile.number))) return false;
+    if (isClothForCatan(state) && landTiles.some((tile) => !tile.homeIsland)) return false;
     if (isExplorersPirates(state) && !setup && landTiles.some((tile) => tile.islandId && !tile.homeIsland && !(state.expansions.explorers_pirates?.revealedTiles ?? []).includes(tile.id))) return false;
     const anySeafarersHome = ["four_islands", "fog_islands", "new_world"].includes(state.settings.seafarersScenario);
     if (setup && (state.extensions.includes("seafarers") || isExplorersPirates(state)) && !landTiles.some((tile) => tile.homeIsland || (state.extensions.includes("seafarers") && anySeafarersHome))) return false;
@@ -914,7 +919,7 @@ export function legalShipMoves(state, playerId) {
   if (!player) return [];
   if (isExplorersPirates(state)) return legalExplorerShipMoves(state, player);
   if (!state.extensions.includes("seafarers") || player.shipMoveTurn === state.turn) return [];
-  return (player.ships ?? []).filter((ship) => ship.builtTurn < state.turn && ship.movedTurn !== state.turn).flatMap((ship) => {
+  return (player.ships ?? []).filter((ship) => ship.builtTurn < state.turn && ship.movedTurn !== state.turn && !(isClothForCatan(state) && state.board.tiles.some((tile) => tile.feature === "cloth_village" && state.expansions.seafarers.villageLinks?.[playerId]?.[tile.id] && tile.edges.includes(ship.edge)))).flatMap((ship) => {
     const edge = state.board.edges[ship.edge];
     if (!edge) return [];
     if (edge.tiles.some((tileId) => tileId === state.board.pirate)) return [];
@@ -1028,7 +1033,7 @@ function legalExplorerShipMoves(state, player) {
 function recalculatePoints(state) {
   const caravanEdges = new Set(isCaravans(state) ? state.expansions.traders_barbarians.caravanRoutes.flatMap((route) => route.edges) : []);
   const epBonus = state.expansions.explorers_pirates?.missionBonusHolders ?? {};
-  for (const player of state.players) player.points = player.structures.filter((item) => !isBuildingConquered(state, item)).reduce((sum, item) => sum + (item.kind === "city" || item.kind === "harbor" ? 2 : 1) + (item.metropolis ? 2 : 0) + (isCaravans(state) && state.board.vertices[item.vertex].edges.filter((edgeId) => caravanEdges.has(edgeId)).length >= 2 ? 1 : 0) + wagonBonusPointsAtVertex(state, item.vertex), 0) + player.development.filter((card) => card.type === "victory_point").length + (player.progressCards ?? []).filter((card) => card.victoryPoint).length + (isBarbarianAttack(state) ? Math.floor((player.prisoners ?? 0) / 2) : 0) + (player.scenarioVP ?? 0) + (state.expansions.cities_knights?.merchant?.playerId === player.id ? 1 : 0) + (isRivers(state) && state.expansions.traders_barbarians.wealthiestId === player.id ? 1 : 0) - (isRivers(state) && state.expansions.traders_barbarians.poorIds?.includes(player.id) ? 2 : 0) + (Object.values(epBonus).includes(player.id) ? 1 : 0);
+  for (const player of state.players) player.points = player.structures.filter((item) => !isBuildingConquered(state, item)).reduce((sum, item) => sum + (item.kind === "city" || item.kind === "harbor" ? 2 : 1) + (item.metropolis ? 2 : 0) + (isCaravans(state) && state.board.vertices[item.vertex].edges.filter((edgeId) => caravanEdges.has(edgeId)).length >= 2 ? 1 : 0) + wagonBonusPointsAtVertex(state, item.vertex), 0) + player.development.filter((card) => card.type === "victory_point").length + (player.progressCards ?? []).filter((card) => card.victoryPoint).length + (isBarbarianAttack(state) ? Math.floor((player.prisoners ?? 0) / 2) : 0) + (player.scenarioVP ?? 0) + (isClothForCatan(state) ? Math.floor((player.cloth ?? 0) / 2) : 0) + (state.expansions.cities_knights?.merchant?.playerId === player.id ? 1 : 0) + (isRivers(state) && state.expansions.traders_barbarians.wealthiestId === player.id ? 1 : 0) - (isRivers(state) && state.expansions.traders_barbarians.poorIds?.includes(player.id) ? 2 : 0) + (Object.values(epBonus).includes(player.id) ? 1 : 0);
   if (state.awardHolders.road !== null) playerById(state, state.awardHolders.road).points += 2;
   if (state.awardHolders.army !== null) playerById(state, state.awardHolders.army).points += 2;
 }
@@ -1091,7 +1096,7 @@ export function legalBarbarianKnightMoves(state, playerId, fromEdge, maxSteps = 
 }
 
 function updateAwards(state) {
-  if (isExplorersPirates(state)) {
+  if (isExplorersPirates(state) || isClothForCatan(state)) {
     state.awardHolders.road = null;
     state.awardHolders.army = null;
     recalculatePoints(state);
@@ -1137,6 +1142,19 @@ function production(state, total) {
     }
     if (![tile.number, ...(tile.extraNumbers ?? [])].includes(total) || tile.id === state.board.robber || tile.terrain === "desert" || tile.conquered) continue;
     if (tile.terrain === "sea") continue;
+    if (tile.feature === "cloth_village") {
+      const expansion = state.expansions.seafarers;
+      const village = expansion.villages?.[tile.id];
+      if (!village || village.cloth <= 0) continue;
+      for (const recipient of state.players) if (expansion.villageLinks?.[recipient.id]?.[tile.id]) {
+        if (village.cloth > 0) village.cloth--;
+        else if (expansion.generalCloth > 0) expansion.generalCloth--;
+        else continue;
+        recipient.cloth = (recipient.cloth ?? 0) + 1;
+        note(state, recipient.name + " received 1 cloth from a village.", "production");
+      }
+      continue;
+    }
     if (tile.terrain === "gold_fields") {
       const lair = state.expansions.explorers_pirates?.pirateLairs?.[tile.id];
       if (isExplorersPirates(state) && lair && !lair.captured) continue;
@@ -1602,7 +1620,22 @@ function finishPairedAction(state, playerId) {
   note(state, `${currentPlayer(state)?.name ?? "The next player"} begins a turn.`, "system");
 }
 
-function endTurn(state) { nextPlayer(state); checkVictory(state); }
+function endTurn(state) {
+  nextPlayer(state);
+  if (isClothForCatan(state)) {
+    const emptyVillages = Object.values(state.expansions.seafarers.villages ?? {}).filter((village) => village.cloth === 0).length;
+    if (emptyVillages >= 5) {
+      recalculatePoints(state);
+      const ranked = [...state.players].sort((a, b) => b.points - a.points || (b.cloth ?? 0) - (a.cloth ?? 0));
+      const winner = ranked[0];
+      state.gameOver = { playerId: winner.id, points: winner.points, reason: "five villages depleted" };
+      state.phase = "finished";
+      note(state, winner.name + " wins: at least five villages ran out of cloth; cloth broke any score tie.", "system");
+      return;
+    }
+  }
+  checkVictory(state);
+}
 
 function checkVictory(state) {
   updateAwards(state);
@@ -1638,12 +1671,13 @@ function finishSetup(state) {
 function placeSettlement(state, player, vertexId, setup) {
   if (!legalVertices(state, player.id, setup).includes(vertexId)) throw new Error("That settlement spot is not legal.");
   const setupHarbor = setup && isExplorersPirates(state) && state.setupIndex < state.players.length;
-  const setupCity = setup && !isExplorersPirates(state) && (state.extensions.includes("cities_knights") || isBarbarianAttack(state)) && state.setupIndex >= state.players.length;
+  const setupCity = setup && !isExplorersPirates(state) && !isClothForCatan(state) && (state.extensions.includes("cities_knights") || isBarbarianAttack(state)) && state.setupIndex >= state.players.length;
   if (setupCity ? player.pieces.cities >= 4 : player.pieces.settlements >= 5) throw new Error(setupCity ? "You have used all four city pieces." : "You have used all five settlement pieces.");
   if (!setup) pay(state, player, COSTS.settlement);
   const kind = setupCity ? "city" : setupHarbor ? "harbor" : "settlement";
   player.structures.push({ vertex: vertexId, kind, ...(kind === "harbor" ? { cargo: emptyEpCargo() } : {}) });
   if (!setup) placePendingForgottenPorts(state, player);
+  refreshClothLinks(state, player);
   if (!setup && isMerchantTrains(state) && ["main", "paired_action"].includes(state.phase)) player.builtThisActionPhase = true;
   if (kind === "city") player.pieces.cities++;
   else if (kind === "harbor") player.pieces.harbors++;
@@ -1673,7 +1707,8 @@ function placeSettlement(state, player, vertexId, setup) {
     }
   }
   if (!setup && isCaravans(state)) player.caravanDue = true;
-    if (setup && state.setupIndex >= state.players.length) {
+    const resourceSetupIndex = isClothForCatan(state) ? state.players.length * 2 : state.players.length;
+    if (setup && state.setupIndex >= resourceSetupIndex) {
     for (const tileId of state.board.vertices[vertexId].tiles) {
       const resource = RESOURCE_FOR_TERRAIN[state.board.tiles[tileId].terrain];
       if (resource && state.bank[resource] > 0) { player.resources[resource]++; state.bank[resource]--; }
@@ -1723,6 +1758,41 @@ function discoverSeafarersFogAtEdge(state, player, edgeId) {
       note(state, `${player.name} explored a ${terrain.replaceAll("_", " ")} tile and gained 1 ${RESOURCE_LABELS[resource]}.`, "build");
     } else note(state, `${player.name} explored a ${terrain.replaceAll("_", " ")} tile; the resource bank is empty.`, "system");
   } else note(state, `${player.name} explored a sea hex.`, "system");
+}
+
+
+function refreshClothLinks(state, player) {
+  if (!isClothForCatan(state)) return;
+  const expansion = state.expansions.seafarers;
+  const routeEdges = new Set([...(player.roads ?? []), ...(player.ships ?? []).map((ship) => ship.edge)]);
+  const reached = new Set(player.structures.map((building) => building.vertex));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const edgeId of routeEdges) {
+      const edge = state.board.edges[edgeId];
+      if (!edge) continue;
+      for (const from of [edge.a, edge.b]) if (reached.has(from)) {
+        const to = edge.a === from ? edge.b : edge.a;
+        const blocker = structureAt(state, to);
+        if (blocker && blocker.playerId !== player.id) continue;
+        if (!reached.has(to)) { reached.add(to); changed = true; }
+      }
+    }
+  }
+  for (const tile of state.board.tiles.filter((entry) => entry.feature === "cloth_village")) {
+    expansion.villageLinks[player.id] ??= {};
+    if (expansion.villageLinks[player.id][tile.id]) continue;
+    const linked = tile.edges.some((edgeId) => routeEdges.has(edgeId) && [state.board.edges[edgeId].a, state.board.edges[edgeId].b].some((vertexId) => reached.has(vertexId)));
+    if (!linked) continue;
+    expansion.villageLinks[player.id][tile.id] = true;
+    const village = expansion.villages[tile.id];
+    if (village.cloth > 0) village.cloth--;
+    else if (expansion.generalCloth > 0) expansion.generalCloth--;
+    else continue;
+    player.cloth = (player.cloth ?? 0) + 1;
+    note(state, player.name + " established a village trade tie and gained 1 cloth.", "build");
+  }
 }
 
 function validForgottenPortEdges(state, player) {
@@ -1783,9 +1853,11 @@ function placeRoad(state, player, edgeId, setup) {
     pay(state, player, COSTS.road);
   }
   player.roads.push(edgeId); player.pieces.roads++;
+  refreshClothLinks(state, player);
   if (isRivers(state) && state.board.riverEdges?.includes(edgeId)) addRiverCoins(state, player, 1);
   if (state.freeRoads > 0) state.freeRoads--;
   discoverSeafarersFogAtEdge(state, player, edgeId);
+  refreshClothLinks(state, player);
   note(state, `${player.name} built a road.`, "build"); updateAwards(state);
 }
 
@@ -1827,6 +1899,7 @@ function placeShip(state, player, edgeId, replaceEdgeId = null) {
   if (state.freeRoads > 0) state.freeRoads--;
   discoverSeafarersFogAtEdge(state, player, edgeId);
   resolveForgottenTribeReward(state, player, edgeId);
+  refreshClothLinks(state, player);
   note(state, `${player.name} launched a ship.`, "build"); updateAwards(state);
 }
 
@@ -1922,6 +1995,7 @@ export function reduceGame(state, action) {
         if (!edge || (edge.a !== vertexId && edge.b !== vertexId) || !legalShips(next, playerId).includes(action.edgeId)) throw new Error("Choose an open sea route beside your setup settlement.");
         if (player.pieces.ships >= 15) throw new Error("You have used all fifteen ship pieces.");
         player.ships.push({ edge: action.edgeId, builtTurn: -1 }); player.pieces.ships++;
+        refreshClothLinks(next, player);
         note(next, `${player.name} placed a ship as a starting route.`, "build"); updateAwards(next);
         next.setupIndex++;
         if (next.setupIndex >= next.setupOrder.length) finishSetup(next);
@@ -2547,6 +2621,7 @@ export function reduceGame(state, action) {
       const ship = player.ships.find((entry) => entry.edge === move.fromEdge);
       ship.edge = move.toEdge; ship.movedTurn = next.turn; player.shipMoveTurn = next.turn;
       resolveForgottenTribeReward(next, player, move.toEdge);
+      refreshClothLinks(next, player);
       note(next, `${player.name} moved a ship.`, "build"); updateAwards(next); checkVictory(next); break;
     }
     case "found_settlement": {

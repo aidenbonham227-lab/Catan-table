@@ -31,8 +31,15 @@ export function createRuleSet(ids = ["core"], options = {}) {
 }
 
 registerRuleModule({ id: "core", name: "Core game", description: "Build, trade, and race to the target score.", implementation: "playable", features: ["5 resources", "ports", "robber", "development cards", "awards"] });
-registerRuleModule({ id: "seafarers", name: "Seafarers", description: "Ships, gold fields, the pirate, island discovery, and a generated Forgotten Tribe reward scenario. Scenarios 6–8 are still in progress.", implementation: "partial", features: ["ships", "gold-field choices", "island map", "pirate", "discovery points", "Forgotten Tribe rewards"], initialize: (state, options) => {
-  state.expansions.seafarers = { discoveredIslands: Object.fromEntries(state.players.map((player) => [player.id, []])), scenario: options.seafarersScenario ?? "heading_new_shores", edgeRewards: {}, pendingPorts: Object.fromEntries(state.players.map((player) => [player.id, []])) };
+registerRuleModule({ id: "seafarers", name: "Seafarers", description: "Ships, gold fields, the pirate, island discovery, Forgotten Tribe rewards, and Cloth for Catan village trade. Scenarios 7–8 are still in progress.", implementation: "partial", features: ["ships", "gold-field choices", "island map", "pirate", "discovery points", "Forgotten Tribe rewards", "Cloth for Catan villages"], initialize: (state, options) => {
+  state.expansions.seafarers = { discoveredIslands: Object.fromEntries(state.players.map((player) => [player.id, []])), scenario: options.seafarersScenario ?? "heading_new_shores", edgeRewards: {}, pendingPorts: Object.fromEntries(state.players.map((player) => [player.id, []])), villages: {}, villageLinks: Object.fromEntries(state.players.map((player) => [player.id, {}])), generalCloth: 10 };
+  if (state.expansions.seafarers.scenario === "cloth_for_catan") {
+    for (const tile of state.board.tiles) tile.homeIsland = tile.islandId === "world-main";
+    const remote = state.board.tiles.filter((tile) => tile.terrain !== "sea" && tile.islandId !== "world-main" && Number.isInteger(tile.number)).sort(() => Math.random() - 0.5).slice(0, 8);
+    for (const tile of remote) { tile.feature = "cloth_village"; state.expansions.seafarers.villages[tile.id] = { cloth: 5 }; }
+    state.players.forEach((player) => { player.cloth = 0; });
+    return;
+  }
   if (state.expansions.seafarers.scenario !== "forgotten_tribe") return;
   state.board.ports = [];
   const seaRoutes = state.board.edges.filter((edge) => edge.tiles.length === 2 && edge.tiles.every((tileId) => state.board.tiles[tileId].terrain === "sea"));
