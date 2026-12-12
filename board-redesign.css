@@ -35,35 +35,40 @@
 .port-label rect { fill:#fff8e9; stroke:#b49760; stroke-width:1; filter:drop-shadow(0 2px 2px #18373d77); }
 .port-label text { fill:#45554c; font-weight:800; }
 .map-compass { z-index:3; border:1px solid #f6efdb2c; border-radius:30px; padding:5px 8px; background:#0c2d38a8; backdrop-filter:blur(5px); color:#f1ead2; }
-.build-disclosure,.side-panel .panel-disclosure { overflow:hidden; border:1px solid #e1dfd3; border-radius:12px; background:#fffdf7; box-shadow:0 4px 14px #263a3509; }
+.build-disclosure,.side-panel panel-disclosure { overflow:hidden; border:1px solid #e1dfd3; border-radius:12px; background:#fffdf7; box-shadow:0 4px 14px #263a3509; }
 .build-disclosure { margin-top:10px; }
-.build-disclosure > summary,.panel-disclosure > summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:10px; min-height:54px; padding:10px 13px; color:#40594b; }
-.build-disclosure > summary::-webkit-details-marker,.panel-disclosure > summary::-webkit-details-marker { display:none; }
-.build-disclosure > summary > span:nth-child(2),.panel-disclosure-copy { display:flex; flex-direction:column; gap:3px; min-width:0; }
-.build-disclosure > summary strong,.panel-disclosure-copy strong { font:600 13px Fraunces,serif; color:#344c40; }
-.build-disclosure > summary small,.panel-disclosure-copy small { color:#879188; font:500 7px "DM Mono",monospace; letter-spacing:.09em; text-transform:uppercase; }
+.build-disclosure > summary,panel-disclosure > summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:10px; min-height:54px; padding:10px 13px; color:#40594b; }
+.build-disclosure > summary::-webkit-details-marker,panel-disclosure > summary::-webkit-details-marker { display:none; }
+.build-disclosure > summary > span:nth-child(2),panel-disclosure-copy { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.build-disclosure > summary strong,panel-disclosure-copy strong { font:600 13px Fraunces,serif; color:#344c40; }
+.build-disclosure > summary small,panel-disclosure-copy small { color:#879188; font:500 7px "DM Mono",monospace; letter-spacing:.09em; text-transform:uppercase; }
 .disclosure-icon { display:grid; place-items:center; width:32px; height:32px; border-radius:9px; background:#e8eee2; color:#58785c; font-size:17px; }
-.build-disclosure > summary > i,.panel-disclosure > summary > i { margin-left:auto; color:#8a9a8a; font-style:normal; transition:transform .18s; }
-.build-disclosure[open] > summary > i,.panel-disclosure[open] > summary > i { transform:rotate(180deg); }
+.build-disclosure > summary > i,panel-disclosure > summary > i { margin-left:auto; color:#8a9a8a; font-style:normal; transition:transform .18s; }
+.build-disclosure[open] > summary > i,panel-disclosure[open] > summary > i { transform:rotate(180deg); }
 .build-disclosure[open] > summary { border-bottom:1px solid #eeece3; background:#faf9f1; }
 .build-disclosure .build-toolbar { padding:12px; }
 .build-disclosure .build-actions { margin-top:0; }
 .board-legend { border-bottom:0; }
 .side-column { gap:8px; }
 .side-column > .side-panel { padding:6px; border-color:#dfdfd4; border-radius:13px; background:#fbfaf4; box-shadow:0 5px 15px #243a320b; }
-.panel-disclosure > summary { min-height:56px; padding:8px 10px; }
-.panel-disclosure-copy strong { font-size:14px; }
-.panel-disclosure-count { margin-left:auto; color:#849188; font:500 8px "DM Mono",monospace; white-space:nowrap; }
-.panel-disclosure-content { padding:0 9px 10px; border-top:1px solid transparent; }
-.panel-disclosure[open] > summary { border-bottom:1px solid #eeece4; background:#f6f6ed; }
-.panel-disclosure[open] .panel-disclosure-content { padding-top:10px; }
-.panel-disclosure[open] .panel-disclosure-content > .panel-heading { min-height:18px; margin-bottom:2px; }
-.panel-disclosure[open] .panel-disclosure-content > .panel-heading > div:first-child { display:none; }
-.panel-disclosure[open] .panel-disclosure-content .hand-count { margin-left:auto; }
-.panel-disclosure-content .resource-hand { margin-top:2px; }
-.panel-disclosure-content .race-list { margin-top:2px; }
-.panel-disclosure-content .chat-list { max-height:150px; }
-.panel-disclosure-content .side-panel { box-shadow:none; }
+.panel-collapse-toggle { width:100%; min-height:56px; display:flex; align-items:center; gap:10px; padding:8px 10px; border:0; border-radius:8px; background:transparent; color:#40594b; text-align:left; cursor:pointer; }
+.panel-collapse-toggle:hover { background:#f2f4eb; }
+.panel-collapse-toggle[aria-expanded="true"] { border-bottom:1px solid #eeece4; background:#f6f6ed; border-radius:8px 8px 0 0; }
+.panel-collapse-copy { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.panel-collapse-copy strong { font:600 14px Fraunces,serif; color:#344c40; }
+.panel-collapse-copy small { color:#879188; font:500 7px "DM Mono",monospace; letter-spacing:.09em; text-transform:uppercase; }
+.panel-collapse-count { margin-left:auto; color:#849188; font:500 8px "DM Mono",monospace; white-space:nowrap; }
+.panel-collapse-icon { width:22px; height:22px; display:grid; place-items:center; border-radius:7px; background:#edf0e6; color:#627d62; font:600 15px "DM Mono",monospace; font-style:normal; }
+.panel-collapse-content { padding:0 9px 10px; }
+.panel-collapse-content[hidden] { display:none !important; }
+.panel-collapse-content:not([hidden]) { padding-top:10px; }
+.panel-collapse-content:not([hidden]) > .panel-heading { min-height:18px; margin-bottom:2px; }
+.panel-collapse-content:not([hidden]) > .panel-heading > div:first-child { display:none; }
+.panel-collapse-content:not([hidden]) .hand-count { margin-left:auto; }
+.panel-collapse-content .resource-hand { margin-top:2px; }
+.panel-collapse-content .race-list { margin-top:2px; }
+.panel-collapse-content .chat-list { max-height:150px; }
+.panel-collapse-content .side-panel { box-shadow:none; }
 @media(max-width:1100px) {
   .game-columns { grid-template-columns:minmax(0,1fr) 225px; }
   .board-wrap { height:clamp(400px,55vw,600px); }
@@ -85,5 +90,5 @@
   .board-camera .board-svg { max-height:calc(100% - 22px); }
   .build-disclosure > summary { min-height:48px; }
   .side-column { grid-template-columns:1fr; }
-  .panel-disclosure > summary { min-height:49px; }
+  panel-disclosure > summary { min-height:49px; }
 }

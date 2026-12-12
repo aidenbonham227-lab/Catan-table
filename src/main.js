@@ -1,8 +1,8 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261212a";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261212b";
 import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210i";
 import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261210f";
 import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261210j";
-import { chooseBotAction } from "./engine/bots.js?v=20261212a";
+import { chooseBotAction } from "./engine/bots.js?v=20261212b";
 import { runBotSimulation } from "./engine/simulation.js?v=20261210k";
 import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210f";
 import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210f";
@@ -981,6 +981,21 @@ function applyBoardCamera() {
   if (label) label.textContent = `${Math.round(boardCamera.zoom * 100)}%`;
 }
 
+function toggleGamePanel(key) {
+  expandedSidePanelKey = expandedSidePanelKey === key ? null : key;
+  for (const panel of document.querySelectorAll(".side-column > .side-panel")) {
+    const open = panel.dataset.panelKey === expandedSidePanelKey;
+    const content = panel.querySelector(".panel-collapse-content");
+    const toggle = panel.querySelector(".panel-collapse-toggle");
+    if (content) content.hidden = !open;
+    if (toggle) {
+      toggle.setAttribute("aria-expanded", String(open));
+      const icon = toggle.querySelector(".panel-collapse-icon");
+      if (icon) icon.textContent = open ? "−" : "+";
+    }
+  }
+}
+
 function enhanceGameLayout() {
   const wrap = document.querySelector(".board-wrap");
   const svg = wrap?.querySelector(":scope > .board-svg");
@@ -1011,33 +1026,28 @@ function enhanceGameLayout() {
   }
   const side = document.querySelector(".side-column");
   for (const panel of side?.querySelectorAll(":scope > .side-panel") ?? []) {
-    if (panel.querySelector(":scope > .panel-disclosure")) continue;
-    const key = [...panel.classList].find((name) => name.endsWith("-panel")) ?? "panel";
+    if (panel.querySelector(":scope > .panel-collapse-toggle")) continue;
+    const key = [...panel.classList].find((name) => name !== "side-panel") ?? "table-panel";
+    panel.dataset.panelKey = key;
     const title = panel.querySelector("h2")?.textContent?.trim() ?? "Table details";
     const kicker = panel.querySelector(".panel-kicker")?.textContent?.trim() ?? "TABLE";
-    const count = panel.querySelector(".hand-count")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
-    const disclosure = document.createElement("details");
-    disclosure.className = "panel-disclosure";
-    disclosure.open = expandedSidePanelKey === key;
-    const summary = document.createElement("summary");
-    summary.innerHTML = `<span class="panel-disclosure-copy"><small></small><strong></strong></span><span class="panel-disclosure-count"></span><i>⌄</i>`;
-    summary.querySelector("small").textContent = kicker;
-    summary.querySelector("strong").textContent = title;
-    summary.querySelector(".panel-disclosure-count").textContent = count;
+    const count = panel.querySelector(".hand-count")?.textContent?.replace(/\\s+/g, " ").trim() ?? "";
     const content = document.createElement("div");
-    content.className = "panel-disclosure-content";
+    content.className = "panel-collapse-content";
     while (panel.firstChild) content.append(panel.firstChild);
-    disclosure.append(summary, content);
-    panel.append(disclosure);
-    disclosure.addEventListener("toggle", () => {
-      if (disclosure.open) {
-        expandedSidePanelKey = key;
-        for (const other of side.querySelectorAll(".panel-disclosure")) if (other !== disclosure) other.open = false;
-      } else if (expandedSidePanelKey === key) expandedSidePanelKey = null;
-    });
-    summary.addEventListener("click", () => {
-      setTimeout(() => { if (disclosure.open) expandedSidePanelKey = key; else if (expandedSidePanelKey === key) expandedSidePanelKey = null; }, 0);
-    });
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "panel-collapse-toggle";
+    toggle.dataset.action = "toggle-side-panel";
+    toggle.dataset.panelKey = key;
+    toggle.setAttribute("aria-expanded", String(expandedSidePanelKey === key));
+    toggle.innerHTML = '<span class="panel-collapse-copy"><small></small><strong></strong></span><span class="panel-collapse-count"></span><i class="panel-collapse-icon"></i>';
+    toggle.querySelector("small").textContent = kicker;
+    toggle.querySelector("strong").textContent = title;
+    toggle.querySelector(".panel-collapse-count").textContent = count;
+    toggle.querySelector(".panel-collapse-icon").textContent = expandedSidePanelKey === key ? "−" : "+";
+    content.hidden = expandedSidePanelKey !== key;
+    panel.append(toggle, content);
   }
   applyBoardCamera();
 }
@@ -1447,6 +1457,7 @@ app.addEventListener("click", async (event) => {
   if (screen === "game" && event.target.closest(".board-svg") && !event.target.closest("[data-action]")) { clickGameBoard(event); return; }
   const button = event.target.closest("[data-action], [data-extension]"); if (!button) return;
   const action = button.dataset.action;
+  if (action === "toggle-side-panel") { toggleGamePanel(button.dataset.panelKey); return; }
   if (action === "zoom-map") { boardCamera.zoom = Math.max(0.65, Math.min(2.2, boardCamera.zoom + Number(button.dataset.step) * 0.15)); applyBoardCamera(); return; }
   if (action === "reset-map-view") { boardCamera = { zoom: 1, x: 0, y: 0 }; applyBoardCamera(); return; }
   if (action === "open-build-menu") { const details = document.querySelector(".build-disclosure"); if (details) { details.open = true; buildPanelOpen = true; details.scrollIntoView({ behavior: "smooth", block: "center" }); } return; }
