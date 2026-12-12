@@ -1018,7 +1018,7 @@ function enhanceGameLayout() {
     summary.innerHTML = '<span class="disclosure-icon">⌂</span><span><strong>Build and turn actions</strong><small>Choose a piece, trade, or finish your turn</small></span><i>⌄</i>';
     const parent = buildToolbar.parentNode;
     parent.insertBefore(disclosure, buildToolbar);
-    disclosure.append(buildToolbar);
+    disclosure.append(summary, buildToolbar);
     disclosure.addEventListener("toggle", () => { buildPanelOpen = disclosure.open; });
     disclosure.querySelector("summary").addEventListener("click", () => {
       setTimeout(() => { buildPanelOpen = disclosure.open; }, 0);
