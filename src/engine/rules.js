@@ -31,8 +31,35 @@ export function createRuleSet(ids = ["core"], options = {}) {
 }
 
 registerRuleModule({ id: "core", name: "Core game", description: "Build, trade, and race to the target score.", implementation: "playable", features: ["5 resources", "ports", "robber", "development cards", "awards"] });
-registerRuleModule({ id: "seafarers", name: "Seafarers", description: "Ships, gold fields, the pirate, island discovery, Forgotten Tribe rewards, and Cloth for Catan village trade. Scenarios 7–8 are still in progress.", implementation: "partial", features: ["ships", "gold-field choices", "island map", "pirate", "discovery points", "Forgotten Tribe rewards", "Cloth for Catan villages"], initialize: (state, options) => {
+registerRuleModule({ id: "seafarers", name: "Seafarers", description: "Ships, gold fields, the pirate, island discovery, Forgotten Tribe rewards, Cloth for Catan, and the Wonders of Catan. Pirate Islands is still in progress.", implementation: "partial", features: ["ships", "gold-field choices", "island map", "pirate", "discovery points", "Forgotten Tribe rewards", "Cloth for Catan villages", "five Wonders of Catan and island bonuses"], initialize: (state, options) => {
   state.expansions.seafarers = { discoveredIslands: Object.fromEntries(state.players.map((player) => [player.id, []])), scenario: options.seafarersScenario ?? "heading_new_shores", edgeRewards: {}, pendingPorts: Object.fromEntries(state.players.map((player) => [player.id, []])), villages: {}, villageLinks: Object.fromEntries(state.players.map((player) => [player.id, {}])), generalCloth: 10 };
+  if (state.expansions.seafarers.scenario === "wonders_of_catan") {
+    state.expansions.seafarers.wonders = { claimed: {} };
+    state.players.forEach((player) => { player.wonder = null; });
+    state.board.vertices.forEach((vertex) => { vertex.wonderMarkers = []; vertex.wonderForbiddenSetup = false; });
+    const islandVertices = (islandId) => state.board.vertices.filter((vertex) => vertex.tiles.some((tileId) => state.board.tiles[tileId].terrain !== "sea" && state.board.tiles[tileId].islandId === islandId));
+    const pick = (vertices, count) => [...vertices].sort(() => Math.random() - 0.5).slice(0, count);
+    const greatWall = pick(islandVertices("world-main"), 5);
+    const greatBridge = pick(state.board.vertices.filter((vertex) => vertex.tiles.some((tileId) => {
+      const tile = state.board.tiles[tileId]; return tile.terrain !== "sea" && tile.islandId !== "world-main";
+    })), 2);
+    for (const vertex of greatWall) { vertex.wonderMarkers.push("great_wall"); vertex.wonderForbiddenSetup = true; }
+    for (const vertex of greatBridge) { vertex.wonderMarkers.push("great_bridge"); vertex.wonderForbiddenSetup = true; }
+    const bridgeNeighbors = new Set(greatBridge.flatMap((vertex) => vertex.edges.flatMap((edgeId) => {
+      const edge = state.board.edges[edgeId]; return [edge.a, edge.b];
+    })).filter((vertexId) => !greatBridge.some((vertex) => vertex.id === vertexId)));
+    for (const vertex of pick([...bridgeNeighbors].map((vertexId) => state.board.vertices[vertexId]), 4)) {
+      vertex.wonderMarkers.push("x");
+      vertex.wonderForbiddenSetup = true;
+    }
+    const portEdges = state.board.ports.slice(0, 9);
+    const resourcePorts = ["wood", "brick", "sheep", "wheat", "ore"];
+    state.board.ports = portEdges.map((port, index) => index < 5
+      ? { edge: port.edge, ratio: 2, resource: resourcePorts[index] }
+      : { edge: port.edge, ratio: 3, resource: null });
+    state.board.pirate = null;
+    return;
+  }
   if (state.expansions.seafarers.scenario === "cloth_for_catan") {
     for (const tile of state.board.tiles) tile.homeIsland = tile.islandId === "world-main";
     const remote = state.board.tiles.filter((tile) => tile.terrain !== "sea" && tile.islandId !== "world-main" && Number.isInteger(tile.number)).sort(() => Math.random() - 0.5).slice(0, 8);
