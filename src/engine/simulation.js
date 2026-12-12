@@ -1,5 +1,5 @@
-import { createGame, reduceGame } from "./game.js?v=20261212i";
-import { chooseBotAction } from "./bots.js?v=20261212f";
+import { createGame, reduceGame } from "./game.js?v=20261212j";
+import { chooseBotAction } from "./bots.js?v=20261212g";
 
 export async function runBotSimulation({ games = 3, players = 4, difficulty = "normal", target = null, extensions = ["core"], customMap = null, tbScenario = "fishermen", epMission = "land_ho", seafarersScenario = "heading_new_shores", onProgress = () => {} } = {}) {
   const results = { games: [], wins: Array.from({ length: players }, (_, id) => ({ id, name: `Bot ${id + 1}`, wins: 0, points: 0 })), capped: 0, stalled: 0 };
@@ -10,6 +10,8 @@ export async function runBotSimulation({ games = 3, players = 4, difficulty = "n
     const maxActions = 5000;
     let stoppedBecause = null;
     let playerTrades = 0;
+    let playerTradeOffers = 0;
+    let playerTradeDeclines = 0;
     let bankTrades = 0;
     const actionsByType = {};
     while (!state.gameOver && actions < maxActions) {
@@ -26,7 +28,8 @@ export async function runBotSimulation({ games = 3, players = 4, difficulty = "n
       try { state = reduceGame(state, action); }
       catch (error) { stoppedBecause = `${action.type} ${JSON.stringify(action)}: ${error.message}`; break; }
       if (action.type === "bank_trade") bankTrades++;
-      if (action.type === "respond_trade" && action.accept) playerTrades++;
+      if (action.type === "offer_trade") playerTradeOffers++;
+      if (action.type === "respond_trade") action.accept ? playerTrades++ : playerTradeDeclines++;
       actionsByType[action.type] = (actionsByType[action.type] ?? 0) + 1;
       actions++;
       if (actions % 14 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
@@ -37,7 +40,7 @@ export async function runBotSimulation({ games = 3, players = 4, difficulty = "n
     else results.stalled++;
     const finalPoints = Math.max(...state.players.map((player) => player.points));
     for (const player of state.players) results.wins[player.id].points += player.points;
-    const entry = { winner: winner?.name ?? (actions >= maxActions ? "Action cap" : "Stalled"), points: state.gameOver?.points ?? finalPoints, actions, rounds: state.round, difficulty, playerTrades, bankTrades, actionsByType, stoppedBecause };
+    const entry = { winner: winner?.name ?? (actions >= maxActions ? "Action cap" : "Stalled"), points: state.gameOver?.points ?? finalPoints, actions, rounds: state.round, difficulty, playerTradeOffers, playerTrades, playerTradeDeclines, bankTrades, actionsByType, stoppedBecause };
     results.games.push(entry);
     onProgress({ completed: gameIndex + 1, total: games, results: structuredClone(results) });
     await new Promise((resolve) => setTimeout(resolve, 0));
