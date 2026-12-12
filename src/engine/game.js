@@ -576,7 +576,7 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
   const epMissionOption = settings.epMission ?? "land_ho";
   const seafarersTargets = { heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14, forgotten_tribe: 13, cloth_for_catan: 14, wonders_of_catan: 10, new_world: 12 };
   if (extensions.includes("seafarers") && !Object.hasOwn(seafarersTargets, seafarersScenario)) throw new Error("Choose a playable Seafarers scenario.");
-  const defaultTarget = extensions.includes("explorers_pirates") ? epMissionOption === "land_ho" ? 8 : epMissionOption === "pirate_lairs" ? 12 : epMissionOption === "explorers_pirates" ? 17 : 15 : extensions.includes("traders_barbarians") && ["caravans", "barbarian_attack", "merchant_trains"].includes(scenario) ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? 16 : seafarersTargets[seafarersScenario]) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
+  const defaultTarget = extensions.includes("explorers_pirates") ? epMissionOption === "land_ho" ? 8 : epMissionOption === "pirate_lairs" ? 12 : epMissionOption === "explorers_pirates" ? 17 : 15 : extensions.includes("traders_barbarians") && ["caravans", "barbarian_attack", "merchant_trains"].includes(scenario) ? 12 : extensions.includes("seafarers") ? (extensions.includes("cities_knights") ? seafarersTargets[seafarersScenario] + 2 : seafarersTargets[seafarersScenario]) : extensions.includes("cities_knights") ? 13 : DEFAULT_SETTINGS.target;
   const options = { ...DEFAULT_SETTINGS, ...settings, target: settings.target ?? defaultTarget, tbScenario: scenario, epMission: epMissionOption, seafarersScenario };
   if (extensions.includes("traders_barbarians") && !["fishermen", "rivers", "caravans", "barbarian_attack", "merchant_trains"].includes(options.tbScenario)) throw new Error("That Traders & Barbarians scenario is documented but is not playable yet.");
   if (extensions.includes("traders_barbarians") && options.tbScenario === "barbarian_attack" && (extensions.includes("cities_knights") || extensions.includes("seafarers"))) throw new Error("Barbarian Attack with Cities & Knights or Seafarers needs official combination rules that this version has not implemented yet. Start Barbarian Attack on its own or remove that expansion.");
@@ -615,6 +615,18 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
           if (neighbor?.terrain !== "sea" && !visited.has(neighborId)) { visited.add(neighborId); pending.push(neighborId); }
         }
       }
+    }
+  }
+  if (extensions.includes("seafarers") && seafarersScenario === "wonders_of_catan") {
+    const desertNeighbors = new Set(board.tiles.filter((tile) => tile.terrain === "desert")
+      .flatMap((tile) => tile.edges.flatMap((edgeId) => board.edges[edgeId].tiles))
+      .filter((tileId) => board.tiles[tileId]?.terrain !== "sea" && board.tiles[tileId]?.terrain !== "desert"));
+    const safeNumbers = board.tiles.filter((tile) => tile.terrain !== "sea" && tile.terrain !== "desert"
+      && !desertNeighbors.has(tile.id) && ![6, 8].includes(tile.number));
+    for (const tile of board.tiles.filter((entry) => desertNeighbors.has(entry.id) && [6, 8].includes(entry.number))) {
+      const swap = safeNumbers.shift();
+      if (!swap) break;
+      [tile.number, swap.number] = [swap.number, tile.number];
     }
   }
   const setupOrder = extensions.includes("explorers_pirates")
