@@ -1,4 +1,4 @@
-import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261210k";
+import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261212a";
 import { legalWagonPlacements, wagonBonusPointsAtVertex } from "./scenarios/merchant-trains.js?v=20261210f";
 
 function cardTotal(player) { return [...RESOURCES, ...COMMODITIES].reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
@@ -281,7 +281,7 @@ function availableBuilds(state, player) {
 }
 
 function incomingOfferAction(state, player) {
-  const offer = state.offers.find((entry) => entry.to === player.id);
+  const offer = state.offers.find((entry) => entry.to === player.id || (entry.to === "anyone" && entry.from !== player.id));
   if (!offer) return null;
   return { type: "respond_trade", offerId: offer.id, accept: acceptsTrade(state, player, offer) };
 }

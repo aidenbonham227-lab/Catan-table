@@ -2719,8 +2719,8 @@ export function reduceGame(state, action) {
     }
     case "offer_trade": {
       requireTurn(next, playerId); if (next.phase !== "main" || next.dice === null) throw new Error("Roll and finish the robber step before trading.");
-      const targetId = Number(action.targetId); const target = playerById(next, targetId);
-      if (!target || target.id === playerId) throw new Error("Choose another player for the offer.");
+      const targetId = action.targetId === "anyone" ? "anyone" : Number(action.targetId); const target = targetId === "anyone" ? null : playerById(next, targetId);
+      if (targetId === "anyone" ? next.players.filter((entry) => entry.id !== playerId).length === 0 : (!target || target.id === playerId)) throw new Error("Choose another player or offer the deal to everyone.");
       const giveCount = Number(action.giveCount); const getCount = Number(action.getCount);
       const tradeTypes = [...CARD_TYPES, ...((isRivers(next) || isExplorersPirates(next) || isBarbarianAttack(next)) ? ["coins"] : [])];
       if (!tradeTypes.includes(action.give) || !tradeTypes.includes(action.get) || action.give === action.get || !Number.isInteger(giveCount) || !Number.isInteger(getCount) || giveCount < 0 || getCount < 0 || giveCount + getCount === 0) throw new Error("Choose a valid trade offer with at least one card on either side.");
@@ -2728,7 +2728,7 @@ export function reduceGame(state, action) {
       next.offerSequence ??= next.offers.reduce((max, offer) => Math.max(max, Number(offer.id) || 0), 0) + 1;
       player.lastTradeOfferTurn = next.turn;
       next.offers.push({ id: next.offerSequence++, from: playerId, to: targetId, give: action.give, giveCount: Number(action.giveCount), get: action.get, getCount: Number(action.getCount) });
-      note(next, `${player.name} offered ${target.name} a trade.`, "trade"); break;
+      note(next, `${player.name} offered ${target?.name ?? "the table"} a trade.`, "trade"); break;
     }
     case "submit_caravan_vote": {
       if (!isCaravans(next) || next.phase !== "caravan_vote" || next.currentPlayer !== playerId) throw new Error("It is not your caravan vote.");
@@ -2747,7 +2747,7 @@ export function reduceGame(state, action) {
     }
     case "respond_trade": {
       if (next.phase === "paired_action") throw new Error("A paired player may trade with the bank, not another player.");
-      const offer = next.offers.find((entry) => entry.id === action.offerId && entry.to === playerId);
+      const offer = next.offers.find((entry) => entry.id === action.offerId && (entry.to === playerId || (entry.to === "anyone" && entry.from !== playerId)));
       if (!offer) throw new Error("That trade offer has expired.");
       next.offers = next.offers.filter((entry) => entry.id !== action.offerId);
       if (action.accept) {

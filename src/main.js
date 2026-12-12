@@ -1,8 +1,8 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261210k";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure } from "./engine/game.js?v=20261212a";
 import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210i";
 import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261210f";
 import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261210j";
-import { chooseBotAction } from "./engine/bots.js?v=20261210k";
+import { chooseBotAction } from "./engine/bots.js?v=20261212a";
 import { runBotSimulation } from "./engine/simulation.js?v=20261210k";
 import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210f";
 import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210f";
@@ -27,6 +27,11 @@ const TB_SCENARIOS = [["fishermen", "Fishermen of Catan"], ["rivers", "Rivers of
 let playerName = new URLSearchParams(location.search).get("name") || localStorage.getItem(NAME_KEY) || "You";
 let screen = "home";
 let gameState = null;
+let boardCamera = { zoom: 1, x: 0, y: 0 };
+let boardDrag = null;
+let ignoreNextBoardClick = false;
+let expandedSidePanelKey = null;
+let buildPanelOpen = false;
 let localPlayerId = 0;
 let spectatorMode = false;
 let peerRoom = null;
@@ -644,7 +649,7 @@ function renderGame() {
   const selectedCostKey = buildMode === "load_crew" ? "crew" : buildMode;
   const selectedCost = buildMode && (COSTS[selectedCostKey] ?? (["settler", "load_settler"].includes(buildMode) ? COSTS.settlement : null)) && !(gameState.freeRoads > 0 && ["road", "ship"].includes(buildMode)) ? Object.entries(COSTS[selectedCostKey] ?? COSTS.settlement) : [];
   const buildCostInfo = selectedCost.length ? `<div class="build-cost-callout"><strong>${buildMode.replaceAll("_", " ")} cost</strong>${selectedCost.map(([resource, count]) => { const have = player?.resources[resource] ?? 0; return `<span class="${have < count ? "short" : ""}">${RESOURCE_GLYPHS[resource]} ${count} ${RESOURCE_LABELS[resource]} <small>(have ${have})</small></span>`; }).join("")}</div>` : "";
-  const incoming = gameState.offers.filter((offer) => offer.to === localPlayerId);
+  const incoming = gameState.offers.filter((offer) => (offer.to === localPlayerId || offer.to === "anyone") && offer.from !== localPlayerId);
   const played = player?.development.filter((card) => card.type !== "victory_point" && card.boughtTurn < gameState.turn) ?? [];
   const chatMessages = chatTeamOnly && gameState.teams && !spectatorMode ? gameState.messages.filter((message) => message.team === player?.team) : gameState.messages.filter((message) => message.team === null);
   const setupCity = setup && gameState.phase === "setup_settlement" && (gameState.extensions.includes("cities_knights") || barbarianAttack) && gameState.setupIndex >= gameState.players.length;
@@ -746,6 +751,7 @@ function renderGame() {
     <div class="game-toolbar"><div class="game-title"><div class="eyebrow">${replayViewing ? "REPLAY · READ ONLY" : spectatorMode ? "SPECTATING THE TABLE" : "THE TABLE IS LIVE"}</div><h1>${gameState.gameOver ? "Well played." : "The island awaits."}</h1></div><div class="game-toolbar-actions">${peerRoom ? `<button class="room-chip" data-action="copy-code"><span class="live-dot"></span> ${escapeHtml(peerRoom.roomCode)} <b>▢</b></button>` : `<span class="practice-chip">PRACTICE TABLE</span>`}<button class="button secondary new-table-button" data-action="new-table-tab" title="Open another game in a new tab">＋ New table</button>${replayViewing ? `<button class="button quiet" data-action="close-replay">Close replay</button>` : `${spectatorMode || (peerRoom && !peerRoom.isHost) ? `<button class="icon-btn small" data-action="leave-game" title="Leave table">↩</button>` : ""}<button class="icon-btn small" data-action="save-game" title="Save game">↧</button><button class="icon-btn small" data-action="open-replay" title="Watch replay">⟲</button><button class="icon-btn small" data-action="export-log" title="Export game log">⇧</button><button class="icon-btn small" data-action="open-rules" title="Rules">?</button>`}</div></div>
      <div class="score-ribbon">${gameState.players.map((entry) => `<div class="score-item ${entry.id === gameState.currentPlayer ? "scoring-active" : ""}" style="--player-color:${entry.color}"><span class="score-dot"></span><span>${escapeHtml(entry.name)}${rivers || explorersPirates || barbarianAttack || merchantTrains ? `<small class="score-coins">◉ ${entry.coins} gold</small>` : ""}</span><strong>${visibleScore(entry,gameState)}<small> VP</small></strong></div>`).join("")}<div class="score-goal"><span>FIRST TO</span><strong>${gameState.settings.target}<small> VP</small></strong></div></div>
     <div class="game-columns"><section class="board-panel"><div class="board-panel-top"><div><span class="panel-kicker">${escapeHtml(gameModeLabel())}</span><h2>Island board</h2></div><div class="dice-display">${pairedAction ? `<span class="dice-placeholder">Ⅱ</span><small>PAIRED ACTION</small>` : hasRolled ? `<span class="dice-face">${gameState.dice}</span><small>ROLL TOTAL</small>` : `<span class="dice-placeholder">⚄</span><small>WAITING FOR ROLL</small>`}</div></div>
+      <div class="board-view-dock"><div class="board-dock-actions"><button class="board-dock-button board-dock-trade" data-action="open-trade" ${tradeWindow ? "" : "disabled"}><span>⇄</span> Trade</button><button class="board-dock-button" data-action="open-bank" ${bankWindow ? "" : "disabled"}><span>⚓</span> Bank / port</button><button class="board-dock-button" data-action="open-cards"><span>✧</span> Cards</button><button class="board-dock-button" data-action="open-build-menu"><span>⌂</span> Build</button></div><div class="board-zoom-controls" aria-label="Board zoom controls"><button data-action="zoom-map" data-step="-1" aria-label="Zoom out">−</button><span id="board-zoom-level">100%</span><button data-action="zoom-map" data-step="1" aria-label="Zoom in">+</button><button data-action="reset-map-view" aria-label="Reset board view" title="Reset board view">⌖</button></div></div>
       <div class="board-wrap">${boardGeometry(gameState.board)}<div class="map-compass"><span>N</span><i>↗</i></div></div>
       ${pirateChooser}
       ${caravanVotePanel}
@@ -799,7 +805,7 @@ function renderModal() {
     title = "Make a deal."; kicker = "PLAYER TRADE";
     const tradeTypes = [...RESOURCES, ...(gameState.expansions.traders_barbarians?.scenario === "rivers" || gameState.expansions.traders_barbarians?.scenario === "barbarian_attack" || gameState.extensions.includes("explorers_pirates") ? ["coins"] : [])];
     const tradeLabel = (type, own = false) => type === "coins" ? `◉ Gold coins${own ? ` (${myPlayer()?.coins ?? 0})` : ""}` : `${RESOURCE_GLYPHS[type] ?? "◉"} ${RESOURCE_LABELS[type] ?? type}${own ? ` (${myPlayer()?.resources[type] ?? myPlayer()?.commodities[type] ?? 0})` : ""}`;
-    body = `<form id="trade-form" class="modal-form"><label>Offer<select name="give">${tradeTypes.map((type) => `<option value="${type}">${tradeLabel(type, true)}</option>`).join("")}</select><input type="number" name="giveCount" min="0" value="1"/></label><label>To player<select name="targetId">${gameState.players.filter((player) => player.id !== localPlayerId).map((player) => `<option value="${player.id}">${escapeHtml(player.name)}</option>`).join("")}</select></label><label>For<select name="get">${tradeTypes.map((type) => `<option value="${type}">${tradeLabel(type)}</option>`).join("")}</select><input type="number" name="getCount" min="0" value="1"/></label><p class="modal-footnote">Set one amount to 0 to offer a gift or ask for one. Both sides cannot be 0.</p><button class="button primary" type="submit">Offer trade →</button></form><div class="incoming-trades">${gameState.offers.filter((offer) => offer.to === localPlayerId).map((offer) => `<div class="trade-offer"><span><b>${escapeHtml(gameState.players[offer.from].name)}</b> offers ${offer.giveCount} ${offer.give} for ${offer.getCount} ${offer.get}</span><span><button data-action="accept-trade" data-offer="${offer.id}">Accept</button><button data-action="decline-trade" data-offer="${offer.id}">Decline</button></span></div>`).join("")}</div>`;
+    body = `<form id="trade-form" class="modal-form"><label>Offer<select name="give">${tradeTypes.map((type) => `<option value="${type}">${tradeLabel(type, true)}</option>`).join("")}</select><input type="number" name="giveCount" min="0" value="1"/></label><label>To player<select name="targetId"><option value="anyone">Anyone at the table · first to accept</option>${gameState.players.filter((player) => player.id !== localPlayerId).map((player) => `<option value="${player.id}">${escapeHtml(player.name)}</option>`).join("")}</select></label><label>For<select name="get">${tradeTypes.map((type) => `<option value="${type}">${tradeLabel(type)}</option>`).join("")}</select><input type="number" name="getCount" min="0" value="1"/></label><p class="modal-footnote">Set one amount to 0 to offer a gift or ask for one. Both sides cannot be 0.</p><button class="button primary" type="submit">Offer trade →</button></form><div class="incoming-trades">${gameState.offers.filter((offer) => (offer.to === localPlayerId || offer.to === "anyone") && offer.from !== localPlayerId).map((offer) => `<div class="trade-offer"><span><b>${escapeHtml(gameState.players[offer.from].name)}</b> offers ${offer.giveCount} ${offer.give} for ${offer.getCount} ${offer.get}</span><span><button data-action="accept-trade" data-offer="${offer.id}">Accept</button><button data-action="decline-trade" data-offer="${offer.id}">Decline</button></span></div>`).join("")}</div>`;
   } else if (modal.type === "bank") {
     title = "Find your ratio."; kicker = "BANK & PORTS";
     const explorersPirates = gameState.extensions.includes("explorers_pirates");
@@ -968,6 +974,74 @@ function renderEditor() {
   </section>`;
 }
 
+function applyBoardCamera() {
+  const camera = document.querySelector(".board-camera");
+  if (camera) camera.style.transform = `translate3d(${boardCamera.x}px,${boardCamera.y}px,0) scale(${boardCamera.zoom})`;
+  const label = document.querySelector("#board-zoom-level");
+  if (label) label.textContent = `${Math.round(boardCamera.zoom * 100)}%`;
+}
+
+function enhanceGameLayout() {
+  const wrap = document.querySelector(".board-wrap");
+  const svg = wrap?.querySelector(":scope > .board-svg");
+  if (wrap && svg && !wrap.querySelector(".board-viewport")) {
+    const viewport = document.createElement("div");
+    viewport.className = "board-viewport";
+    viewport.setAttribute("aria-label", "Move the board by dragging; zoom with the controls or mouse wheel.");
+    const camera = document.createElement("div");
+    camera.className = "board-camera";
+    wrap.insertBefore(viewport, svg);
+    viewport.append(camera);
+    camera.append(svg);
+  }
+  const buildToolbar = document.querySelector(".build-toolbar");
+  if (buildToolbar && !buildToolbar.closest(".build-disclosure")) {
+    const disclosure = document.createElement("details");
+    disclosure.className = "build-disclosure";
+    disclosure.open = buildPanelOpen;
+    const summary = document.createElement("summary");
+    summary.innerHTML = '<span class="disclosure-icon">⌂</span><span><strong>Build and turn actions</strong><small>Choose a piece, trade, or finish your turn</small></span><i>⌄</i>';
+    const parent = buildToolbar.parentNode;
+    parent.insertBefore(disclosure, buildToolbar);
+    disclosure.append(buildToolbar);
+    disclosure.addEventListener("toggle", () => { buildPanelOpen = disclosure.open; });
+    disclosure.querySelector("summary").addEventListener("click", () => {
+      setTimeout(() => { buildPanelOpen = disclosure.open; }, 0);
+    });
+  }
+  const side = document.querySelector(".side-column");
+  for (const panel of side?.querySelectorAll(":scope > .side-panel") ?? []) {
+    if (panel.querySelector(":scope > .panel-disclosure")) continue;
+    const key = [...panel.classList].find((name) => name.endsWith("-panel")) ?? "panel";
+    const title = panel.querySelector("h2")?.textContent?.trim() ?? "Table details";
+    const kicker = panel.querySelector(".panel-kicker")?.textContent?.trim() ?? "TABLE";
+    const count = panel.querySelector(".hand-count")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    const disclosure = document.createElement("details");
+    disclosure.className = "panel-disclosure";
+    disclosure.open = expandedSidePanelKey === key;
+    const summary = document.createElement("summary");
+    summary.innerHTML = `<span class="panel-disclosure-copy"><small></small><strong></strong></span><span class="panel-disclosure-count"></span><i>⌄</i>`;
+    summary.querySelector("small").textContent = kicker;
+    summary.querySelector("strong").textContent = title;
+    summary.querySelector(".panel-disclosure-count").textContent = count;
+    const content = document.createElement("div");
+    content.className = "panel-disclosure-content";
+    while (panel.firstChild) content.append(panel.firstChild);
+    disclosure.append(summary, content);
+    panel.append(disclosure);
+    disclosure.addEventListener("toggle", () => {
+      if (disclosure.open) {
+        expandedSidePanelKey = key;
+        for (const other of side.querySelectorAll(".panel-disclosure")) if (other !== disclosure) other.open = false;
+      } else if (expandedSidePanelKey === key) expandedSidePanelKey = null;
+    });
+    summary.addEventListener("click", () => {
+      setTimeout(() => { if (disclosure.open) expandedSidePanelKey = key; else if (expandedSidePanelKey === key) expandedSidePanelKey = null; }, 0);
+    });
+  }
+  applyBoardCamera();
+}
+
 function render() {
   document.body.classList.toggle("colorblind", colorblind);
   if (screen !== "game") { clearTimeout(botTimer); clearTimeout(turnTimeout); botTimer = null; turnTimeout = null; turnTimerKey = ""; }
@@ -975,6 +1049,7 @@ function render() {
   else if (screen === "lobby") renderLobby();
   else if (screen === "game") {
     renderGame();
+    enhanceGameLayout();
     if (gameState?.extensions.includes("cities_knights")) {
       document.querySelector(".build-toolbar")?.insertAdjacentHTML("beforeend", renderCityImprovements(myPlayer(), myTurn() && !replayViewing, gameState.dice !== null));
       document.querySelector(".award-pills span:nth-child(2)")?.remove();
@@ -1333,11 +1408,48 @@ function updateEditor(event) {
 
 function formValues(form) { return Object.fromEntries(new FormData(form).entries()); }
 
+app.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || !event.target.closest(".board-viewport")) return;
+  boardDrag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: boardCamera.x, originY: boardCamera.y, moved: false, viewport: event.target.closest(".board-viewport") };
+});
+window.addEventListener("pointermove", (event) => {
+  if (!boardDrag || event.pointerId !== boardDrag.pointerId) return;
+  const dx = event.clientX - boardDrag.startX, dy = event.clientY - boardDrag.startY;
+  if (Math.abs(dx) + Math.abs(dy) > 5) boardDrag.moved = true;
+  if (boardDrag.moved) {
+    boardCamera.x = boardDrag.originX + dx;
+    boardCamera.y = boardDrag.originY + dy;
+    boardDrag.viewport.classList.add("is-dragging");
+    applyBoardCamera();
+    event.preventDefault();
+  }
+});
+window.addEventListener("pointerup", (event) => {
+  if (!boardDrag || event.pointerId !== boardDrag.pointerId) return;
+  if (boardDrag.moved) {
+    ignoreNextBoardClick = true;
+    setTimeout(() => { ignoreNextBoardClick = false; }, 0);
+  }
+  boardDrag.viewport.classList.remove("is-dragging");
+  boardDrag = null;
+});
+window.addEventListener("pointercancel", () => { if (boardDrag?.viewport) boardDrag.viewport.classList.remove("is-dragging"); boardDrag = null; });
+app.addEventListener("wheel", (event) => {
+  if (!event.target.closest(".board-viewport")) return;
+  event.preventDefault();
+  boardCamera.zoom = Math.max(0.65, Math.min(2.2, boardCamera.zoom * (event.deltaY < 0 ? 1.08 : 0.92)));
+  applyBoardCamera();
+}, { passive: false });
+
 app.addEventListener("click", async (event) => {
   if (screen === "editor" && event.target.closest(".editor-svg [data-tile]")) { editorSelection = Number(event.target.closest(".editor-svg [data-tile]").dataset.tile); render(); return; }
+  if (screen === "game" && ignoreNextBoardClick && event.target.closest(".board-svg")) { event.preventDefault(); return; }
   if (screen === "game" && event.target.closest(".board-svg") && !event.target.closest("[data-action]")) { clickGameBoard(event); return; }
   const button = event.target.closest("[data-action], [data-extension]"); if (!button) return;
   const action = button.dataset.action;
+  if (action === "zoom-map") { boardCamera.zoom = Math.max(0.65, Math.min(2.2, boardCamera.zoom + Number(button.dataset.step) * 0.15)); applyBoardCamera(); return; }
+  if (action === "reset-map-view") { boardCamera = { zoom: 1, x: 0, y: 0 }; applyBoardCamera(); return; }
+  if (action === "open-build-menu") { const details = document.querySelector(".build-disclosure"); if (details) { details.open = true; buildPanelOpen = true; details.scrollIntoView({ behavior: "smooth", block: "center" }); } return; }
   if (button.dataset.extension) {
     const id = button.dataset.extension; const wasSelected = selectedExtensions.has(id);
     if (!wasSelected && ((id === "seafarers" && selectedExtensions.has("explorers_pirates")) || (id === "explorers_pirates" && selectedExtensions.has("seafarers")))) { toast("Official rules do not combine Seafarers with Explorers & Pirates because their ship rules conflict.", "error"); return; }
@@ -1508,7 +1620,7 @@ app.addEventListener("submit", async (event) => {
     try { perform("resolve_barbarian_card", action); modal = null; render(); }
     catch (error) { toast(error.message, "error"); }
   } else if (form.id === "trade-form") {
-    const values = formValues(form); perform("offer_trade", { targetId: Number(values.targetId), give: values.give, giveCount: Number(values.giveCount), get: values.get, getCount: Number(values.getCount) }); modal = null; render();
+    const values = formValues(form); perform("offer_trade", { targetId: values.targetId === "anyone" ? "anyone" : Number(values.targetId), give: values.give, giveCount: Number(values.giveCount), get: values.get, getCount: Number(values.getCount) }); modal = null; render();
   } else if (form.id === "fish-form") {
     const data = new FormData(form); const fishAction = data.get("fishAction"); const fishTokenIndexes = data.getAll("fishTokenIndexes").map(Number);
     const costs = { remove_robber: 2, remove_pirate: 2, steal: 3, resource: 4, road: 5, ship: 5, development: 7 };
