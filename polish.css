@@ -63,3 +63,21 @@
 .caravan-vote-panel select,.caravan-vote-panel input { min-width:0; width:100%; border:1px solid #dedbd2; border-radius:8px; background:#fffdf6; padding:9px; color:#344840; font-size:11px; }
 .caravan-vote-panel.waiting { grid-template-columns:1fr; align-items:center; }
 @media(max-width:720px){.caravan-vote-panel{grid-template-columns:1fr 1fr}.caravan-vote-panel>div{grid-column:1/-1}.caravan-vote-panel .button{grid-column:1/-1}}
+
+/* Wonders of Catan scenario controls */
+.wonders-panel > p { color: var(--ink-soft); font-size: .82rem; line-height: 1.5; margin: .5rem 0 1rem; }
+.wonder-choice-list { display: grid; gap: .55rem; }
+.wonder-choice-card { align-items: center; border: 1px solid var(--line); border-radius: 12px; display: grid; gap: .65rem; grid-template-columns: minmax(0, 1fr) auto; padding: .7rem; }
+.wonder-choice-card > div, .wonder-progress > div { display: grid; gap: .18rem; min-width: 0; }
+.wonder-choice-card strong, .wonder-progress strong { color: var(--ink); font-family: var(--serif); font-size: .92rem; }
+.wonder-choice-card small, .wonder-progress small { color: var(--ink-soft); font-size: .68rem; line-height: 1.35; }
+.wonder-choice-card span { color: var(--ink-soft); font-size: .66rem; }
+.wonder-choice-card .wonder-start, .wonder-build { font-size: .68rem; min-height: 2.15rem; padding: .45rem .65rem; white-space: nowrap; }
+.wonder-progress { align-items: center; display: flex; gap: .7rem; justify-content: space-between; }
+.wonder-complete { color: var(--forest); font-size: .76rem; font-weight: 700; }
+@media (max-width: 620px) {
+  .wonder-choice-card { align-items: stretch; grid-template-columns: 1fr; }
+  .wonder-choice-card .wonder-start { width: 100%; }
+  .wonder-progress { align-items: stretch; flex-direction: column; }
+  .wonder-progress .wonder-build { width: 100%; }
+}
