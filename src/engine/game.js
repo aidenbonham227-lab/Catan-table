@@ -571,8 +571,8 @@ function drawFishToken(state, player) {
 export function createGame({ names = ["You"], botCount = 3, settings = {}, extensions = ["core"], customMap = null, teams = false, tbScenario } = {}) {
   const rngState = Math.floor(Math.random() * 0x100000000) >>> 0;
   const scenario = tbScenario ?? settings.tbScenario ?? "fishermen";
-  const seafarersScenario = settings.seafarersScenario ?? "heading_new_shores";
-  if (extensions.includes("cities_knights") && seafarersScenario === "cloth_for_catan") throw new Error("Cloth for Catan and Cities & Knights need a dedicated combined setup. Remove one mode to play this scenario.");
+  const seafarersScenario = extensions.includes("seafarers") ? settings.seafarersScenario ?? "heading_new_shores" : "heading_new_shores";
+  if (extensions.includes("cities_knights") && extensions.includes("seafarers") && seafarersScenario === "cloth_for_catan") throw new Error("Cloth for Catan and Cities & Knights need a dedicated combined setup. Remove one mode to play this scenario.");
   const epMissionOption = settings.epMission ?? "land_ho";
   const seafarersTargets = { heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14, forgotten_tribe: 13, cloth_for_catan: 14, wonders_of_catan: 10, new_world: 12 };
   if (extensions.includes("seafarers") && !Object.hasOwn(seafarersTargets, seafarersScenario)) throw new Error("Choose a playable Seafarers scenario.");
