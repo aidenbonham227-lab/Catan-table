@@ -1,9 +1,9 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure, getWonderChoices } from "./engine/game.js?v=20261212j";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure, getWonderChoices } from "./engine/game.js?v=20261212k";
 import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210i";
 import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261212c";
 import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261212c";
-import { chooseBotAction } from "./engine/bots.js?v=20261212g";
-import { runBotSimulation } from "./engine/simulation.js?v=20261212d";
+import { chooseBotAction } from "./engine/bots.js?v=20261212h";
+import { runBotSimulation } from "./engine/simulation.js?v=20261212e";
 import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210f";
 import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210f";
 
