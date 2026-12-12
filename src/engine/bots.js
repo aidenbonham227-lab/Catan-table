@@ -1,4 +1,4 @@
-import { canPay, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261212a";
+import { canPay, getWonderChoices, COSTS, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, longestTradeRoute, RESOURCES, COMMODITIES, RESOURCE_GLYPHS } from "./game.js?v=20261212a";
 import { legalWagonPlacements, wagonBonusPointsAtVertex } from "./scenarios/merchant-trains.js?v=20261210f";
 
 function cardTotal(player) { return [...RESOURCES, ...COMMODITIES].reduce((sum, type) => sum + (player.resources[type] ?? player.commodities?.[type] ?? 0), 0); }
@@ -333,6 +333,19 @@ function chooseSetupSpot(state, playerId) {
 export function chooseBotAction(state, playerId) {
   const player = state.players.find((entry) => entry.id === playerId);
   if (!player?.bot || state.gameOver) return null;
+
+  if (state.settings.seafarersScenario === "wonders_of_catan" && state.extensions.includes("seafarers")
+    && state.currentPlayer === playerId && ["main", "paired_action", "between_build"].includes(state.phase)
+    && (state.phase !== "main" || state.dice !== null)) {
+    const choices = getWonderChoices(state, playerId);
+    if (player.wonder) {
+      const ownWonder = choices.find((wonder) => wonder.id === player.wonder.id);
+      if (ownWonder?.canBuildLevel) return { type: "build_wonder_level", playerId };
+    } else {
+      const eligible = choices.filter((wonder) => wonder.canStart);
+      if (eligible.length) return { type: "start_wonder", playerId, wonderId: eligible[0].id };
+    }
+  }
 
   const barbarianScenario = state.expansions.traders_barbarians?.scenario === "barbarian_attack";
   if (state.expansions.traders_barbarians?.scenario === "merchant_trains") {
