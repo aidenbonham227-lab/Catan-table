@@ -1576,6 +1576,13 @@ function resumePendingRoll(state) {
   else finishRolledDice(state, pending.total, pending.playerId);
 }
 
+function expireTradeOffers(state, previousPlayer) {
+  state.offers = state.offers.filter((offer) => {
+    if (Number.isInteger(offer.expiresTurn)) return offer.expiresTurn > state.turn;
+    return offer.from !== previousPlayer;
+  });
+}
+
 function nextPlayer(state) {
   const previousPlayer = state.currentPlayer;
   if (state.expansions.cities_knights?.merchantFleet?.playerId === previousPlayer) state.expansions.cities_knights.merchantFleet = null;
@@ -1593,7 +1600,7 @@ function nextPlayer(state) {
     state.currentPlayer = pairedPlayer;
     state.phase = "paired_action";
     state.dice = null; state.usedDevelopment = false; state.freeRoads = 0;
-    state.offers = state.offers.filter((offer) => offer.from !== previousPlayer);
+    expireTradeOffers(state, previousPlayer);
     note(state, `${state.players.find((player) => player.id === pairedPlayer)?.name ?? "The paired player"} may now build and trade with the bank.`, "system");
     return;
   }
@@ -1611,7 +1618,7 @@ function nextPlayer(state) {
     state.currentPlayer = state.betweenBuildOrder[0];
     state.phase = "between_build";
     state.dice = null;
-    state.offers = state.offers.filter((offer) => offer.from !== previousPlayer);
+    expireTradeOffers(state, previousPlayer);
     note(state, state.betweenBuildMode === "single" ? "7–8 seat table: each player may build one item between turns, or pass." : "Special building phase: players may spend resources before the next turn.", "system");
     return;
   }
@@ -1619,7 +1626,7 @@ function nextPlayer(state) {
   state.phase = "main"; state.dice = null; state.usedDevelopment = false; state.freeRoads = 0;
   const nextEntry = playerById(state, nextTurnPlayer);
   if (isExplorersPirates(state)) { if (nextEntry) nextEntry.movingShipEdge = null; const swiftVoyage = nextEntry ? Math.min(2, epAbilityCount(state, nextEntry.id, "swift_voyage")) : 0; for (const ship of nextEntry?.ships ?? []) ship.movementLeft = 4 + swiftVoyage; }
-  state.offers = state.offers.filter((offer) => offer.from !== previousPlayer);
+  expireTradeOffers(state, previousPlayer);
   const player = currentPlayer(state);
   note(state, `${player.name}'s turn.`, "system");
 }
@@ -2965,7 +2972,7 @@ export function reduceGame(state, action) {
       if (getCardCount(player, action.give) < giveCount) throw new Error("You don't have enough cards to offer that trade.");
       next.offerSequence ??= next.offers.reduce((max, offer) => Math.max(max, Number(offer.id) || 0), 0) + 1;
       player.lastTradeOfferTurn = next.turn;
-      next.offers.push({ id: next.offerSequence++, from: playerId, to: targetId, give: action.give, giveCount: Number(action.giveCount), get: action.get, getCount: Number(action.getCount) });
+      next.offers.push({ id: next.offerSequence++, from: playerId, to: targetId, give: action.give, giveCount, get: action.get, getCount, ...(player.bot ? { expiresTurn: next.turn + next.players.length } : {}) });
       note(next, `${player.name} offered ${target?.name ?? "the table"} a trade.`, "trade"); break;
     }
     case "submit_caravan_vote": {
