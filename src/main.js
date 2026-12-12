@@ -1,9 +1,9 @@
-import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure, getWonderChoices } from "./engine/game.js?v=20261212f";
+import { createGame, reduceGame, currentPlayer, legalRoads, legalBridges, legalShips, legalShipMoves, legalExplorerSettleVertices, legalExplorerStarterShipEdges, legalExplorerPirateTiles, legalExplorerPirateBattleShips, legalExplorerCouncilDockEdges, legalVertices, legalKnightVertices, legalKnightMoves, legalKnightRelocations, legalKnightRobberVertices, legalKnightPirateVertices, legalBarbarianKnightMoves, legalRobberTiles, legalRobberChaseTiles, legalPirateTiles, legalCamelPaths, canPay, COSTS, RESOURCES, COMMODITIES, RESOURCE_GLYPHS, getStructure, getWonderChoices } from "./engine/game.js?v=20261212g";
 import { TERRAIN, TERRAIN_LABELS, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, createBoard, checkMapBalance, coordsForMap, mapForSharing, newEditorBoard } from "./engine/board.js?v=20261210i";
 import { getRuleModules, EXTENSION_GROUPS } from "./engine/rules.js?v=20261212c";
 import { RULEBOOK_SECTIONS, OFFICIAL_RULE_LINKS } from "./engine/rulebook.js?v=20261212c";
-import { chooseBotAction } from "./engine/bots.js?v=20261212d";
-import { runBotSimulation } from "./engine/simulation.js?v=20261212a";
+import { chooseBotAction } from "./engine/bots.js?v=20261212e";
+import { runBotSimulation } from "./engine/simulation.js?v=20261212b";
 import { PeerRoom, makeInviteUrl } from "./engine/network.js?v=20261210f";
 import { legalWagonPlacements } from "./engine/scenarios/merchant-trains.js?v=20261210f";
 
@@ -146,7 +146,7 @@ function defaultTargetFor(extensions = selectedExtensions, scenario = lobbySetti
   if (extensions.has("explorers_pirates")) return mission === "land_ho" ? 8 : mission === "pirate_lairs" ? 12 : mission === "explorers_pirates" ? 17 : 15;
   if (extensions.has("traders_barbarians") && scenario === "merchant_trains") return 12;
   if (extensions.has("traders_barbarians") && ["caravans", "barbarian_attack"].includes(scenario)) return 12;
-  if (extensions.has("seafarers") && extensions.has("cities_knights")) return 16;
+  if (extensions.has("seafarers") && extensions.has("cities_knights")) return (({ heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14, forgotten_tribe: 13, cloth_for_catan: 14, wonders_of_catan: 10, new_world: 12 })[seafarersScenario] ?? 14) + 2;
   if (extensions.has("seafarers")) return ({ heading_new_shores: 14, four_islands: 13, fog_islands: 12, through_desert: 14, forgotten_tribe: 13, cloth_for_catan: 14, wonders_of_catan: 10, new_world: 12 })[seafarersScenario] ?? 14;
   if (extensions.has("cities_knights")) return 13;
   return 10;
