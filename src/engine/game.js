@@ -1,5 +1,5 @@
 import { createBoard, createBarbarianAttackMap, createExplorersPiratesMap, createSeafarersMap, RESOURCE_FOR_TERRAIN, RESOURCE_LABELS, shuffle } from "./board.js?v=20261210i";
-import { createRuleSet } from "./rules.js?v=20261212b";
+import { createRuleSet } from "./rules.js?v=20261212c";
 import { initializeMerchantTrains, isMerchantTrains, legalWagonPlacements, wagonBonusPointsAtVertex, wagonOnRoadCount } from "./scenarios/merchant-trains.js?v=20261210f";
 
 export const COLORS = ["#e87955", "#4aa9a1", "#d7ae4f", "#9278cc", "#5681bc", "#d26c94", "#a4b85d", "#cb7a3a"];
