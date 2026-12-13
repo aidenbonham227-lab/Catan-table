@@ -845,7 +845,7 @@ export function legalPirateTiles(state) {
 function legalKnightChaseVertices(state, playerId, tileId, terrain) {
   const player = playerById(state, playerId);
   const tile = state.board.tiles[tileId];
-  if (!player || !tile || !state.extensions.includes("cities_knights") || (terrain === "land" ? ["sea", "oasis"].includes(tile.terrain) : tile.terrain !== "sea")) return [];
+  if (!player || !tile || !state.extensions.includes("cities_knights") || !state.barbarianAttacks || (terrain === "land" ? ["sea", "oasis"].includes(tile.terrain) : tile.terrain !== "sea")) return [];
   return player.knights.filter((knight) => knight.active && knight.activatedTurn < state.turn && knight.actedTurn !== state.turn
     && tile.vertices.includes(knight.vertex)).map((knight) => knight.vertex);
 }
