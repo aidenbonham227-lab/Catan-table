@@ -641,6 +641,11 @@ export function createGame({ names = ["You"], botCount = 3, settings = {}, exten
     dice: null, diceDeck: createDiceDeck(), eventDie: null, devDeck: extensions.includes("cities_knights") ? [] : isBarbarianAttack({ extensions, expansions: { traders_barbarians: { scenario } } }) ? shuffle([...Array(4).fill("capture"), ...Array(14).fill("knighthood"), ...Array(4).fill("swift_knight"), ...Array(4).fill("treason")]) : shuffle(players.length > 6 ? [...DEVELOPMENT_DECK, ...DEVELOPMENT_DECK] : players.length > 4 ? [...DEVELOPMENT_DECK, ...Array(6).fill("knight"), "monopoly", "year_of_plenty", "road_building"] : DEVELOPMENT_DECK), bank: Object.fromEntries(RESOURCES.map((resource) => [resource, players.length > 6 ? 30 : players.length > 4 ? 24 : 19])), commodityBank: Object.fromEntries(COMMODITIES.map((commodity) => [commodity, players.length > 6 ? 24 : players.length > 4 ? 18 : 12])), coinBank: isBarbarianAttack({ extensions, expansions: { traders_barbarians: { scenario } } }) ? 40 : 100, barbarianPosition: 0, barbarianAttacks: 0, offers: [], messages: [], log: [], gameOver: null, awardHolders: { road: null, army: null }, pendingDiscards: [], pendingRobberVictims: [], pendingGoldChoices: [], pendingDefenseRewards: [], pendingProgressDiscards: [], pendingRollResolution: null, pendingKnightDisplacement: null, usedDevelopment: false, freeRoads: 0, previousDice: [], lastRoll: null,
   };
   createRuleSet(extensions, options).initialize(state);
+  if (extensions.includes("cities_knights") && extensions.includes("seafarers")) {
+    state.expansions.seafarers.pendingInitialPirate = state.board.pirate;
+    state.board.robber = null;
+    state.board.pirate = null;
+  }
   if (isBarbarianAttack(state)) {
     state.board.robber = null;
     state.expansions.traders_barbarians.barbarianSupply = 34;
@@ -1323,7 +1328,10 @@ function resolveBarbarianAttack(state) {
   state.barbarianAttacks++;
   if (state.barbarianAttacks === 1) {
     state.board.robber = state.board.tiles.find((tile) => tile.terrain === "desert")?.id ?? null;
-    if (state.extensions.includes("seafarers")) state.board.pirate = state.board.tiles.find((tile) => tile.terrain === "sea")?.id ?? null;
+    if (state.extensions.includes("seafarers")) {
+      state.board.pirate = state.expansions.seafarers.pendingInitialPirate ?? state.board.tiles.find((tile) => tile.terrain === "sea")?.id ?? null;
+      delete state.expansions.seafarers.pendingInitialPirate;
+    }
   }
   expansion.lastAttack = { cityCount, defenderStrength, contributions };
 }
